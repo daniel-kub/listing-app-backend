@@ -13,7 +13,7 @@ services:
       - "127.0.0.1:3306:3306"
     volumes:
       - mysql_data:/var/lib/mysql
-      - ../listing.sql:/docker-entrypoint-initdb.d/01-listing.sql:ro
+      - ../schema.sql:/docker-entrypoint-initdb.d/01-listing.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_PASSWORD\" mysql --protocol=TCP -h 127.0.0.1 -u \"$$MYSQL_USER\" listing_app -e 'SELECT 1 FROM refresh_tokens LIMIT 0' > /dev/null"]
       interval: 5s

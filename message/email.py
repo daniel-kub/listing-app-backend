@@ -3,7 +3,7 @@ import ssl
 import smtplib
 from email.message import EmailMessage
 
-from dotenv import load_dotenv
+from dotenv import load_dotenv # pyright: ignore[reportMissingImports]
 
 load_dotenv()
 
@@ -25,10 +25,6 @@ def register_email(register_mail: str, code):
     )
 
     context = ssl.create_default_context()
-    print("SMTP host:", repr(smtp_server))
-    print("SMTP port:", smtp_port)
-    print("SMTP login:", repr(smtp_login))
-    print("Hasło ustawione:", smtp_password)
     try:
         if smtp_port == 465:
             with smtplib.SMTP_SSL(
