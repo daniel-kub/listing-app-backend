@@ -52,10 +52,25 @@ def register(login: str,password: str,background_task: BackgroundTasks,):
         db.connection.rollback()
 
         if exc.errno == 1062:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="Konto już zarejestrowane",
-            ) from exc
+            mycursor.execute(
+            """
+            SELECT id, email_verified_at
+            FROM listing_app.users
+            WHERE email = %s
+            """,
+            (login,),
+            )
+            info = mycursor.fetchone()
+            if(info[1] is not None):
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Konto już zarejestrowane i zweryfikowane",
+                )
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Konto już zarejestrowane, lecz nie przeszło weryfikacji.",
+                )
 
         raise
 
