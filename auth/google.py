@@ -1,25 +1,26 @@
 
 import os
-from datetime import datetime, timedelta, timezone
+import uuid
 
-import jwt # pyright: ignore[reportMissingImports]
-from fastapi import FastAPI, HTTPException # pyright: ignore[reportMissingImports]
+from fastapi import HTTPException # pyright: ignore[reportMissingImports]
 from pydantic import BaseModel # type: ignore
 from google.oauth2 import id_token # type: ignore
 from google.auth.transport import requests # type: ignore
 
-app = FastAPI()
+import db
+from auth.session import create_session
 
 GOOGLE_CLIENT_IDS = [
     value.strip()
     for value in os.environ["GOOGLE_CLIENT_IDS"].split(",")
 ]
 
-JWT_SECRET = os.environ["JWT_SECRET"]
 
 
 class GoogleLoginRequest(BaseModel):
     id_token: str
+    device_name: str | None = None
+    device_type: str | None = None
 
 
 
@@ -50,31 +51,53 @@ def google_login(data: GoogleLoginRequest, request_user_agent: str | None, reque
 
     google_id = google_user["sub"]
     email = google_user["email"]
-    name = google_user.get("name")
-
-    # TODO:
-    # 1. Znajdź konto przez provider="google" i google_id.
-    # 2. Jeśli nie istnieje, utwórz konto w PostgreSQL.
-    # 3. Użyj wewnętrznego UUID użytkownika jako JWT sub.
-
-    now = datetime.now(timezone.utc)
-
-    access_token = jwt.encode(
-        {
-            "sub": google_id,  # Demo: zastąp UUID z bazy
-            "type": "access",
-            "iat": now,
-            "exp": now + timedelta(minutes=15),
-        },
-        JWT_SECRET,
-        algorithm="HS256",
+    user_id = _get_or_create_google_user(google_id, email)
+    return create_session(
+        user_id, request_user_agent, request_ip,
+        device_name=data.device_name,
+        device_type=data.device_type,
     )
+def _get_or_create_google_user(google_id: str, email: str) -> str:
+    cursor = db.connection.cursor()
+    try:
+        cursor.execute(
+            "SELECT u.id, u.is_active FROM oauth_accounts AS o "
+            "JOIN users AS u ON u.id = o.user_id "
+            "WHERE o.provider = %s AND o.provider_user_id = %s",
+            ("google", google_id),
+        )
+        user = cursor.fetchone()
+        if user is not None:
+            user_id, is_active = user
+            if not is_active:
+                raise HTTPException(status_code=401, detail="Twoje konto zostało zbanowane")
+            return user_id
 
-    return {
-        "access_token": access_token,
-        "token_type": "bearer",
-        "user": {
-            "email": email,
-            "name": name,
-        },
-    }
+        cursor.execute("SELECT id FROM users WHERE email = %s", (email,))
+        if cursor.fetchone() is not None:
+            raise HTTPException(
+                status_code=409,
+                detail="Konto z tym adresem email już istnieje. Zaloguj się dotychczasową metodą.",
+            )
+
+        user_id = str(uuid.uuid4())
+        db.connection.start_transaction()
+        try:
+            cursor.execute(
+                "INSERT INTO users (id, email, email_verified_at) "
+                "VALUES (%s, %s, UTC_TIMESTAMP(3))",
+                (user_id, email),
+            )
+            cursor.execute(
+                "INSERT INTO oauth_accounts "
+                "(id, user_id, provider, provider_user_id, provider_email) "
+                "VALUES (%s, %s, %s, %s, %s)",
+                (str(uuid.uuid4()), user_id, "google", google_id, email),
+            )
+            db.connection.commit()
+        except Exception:
+            db.connection.rollback()
+            raise
+        return user_id
+    finally:
+        cursor.close()

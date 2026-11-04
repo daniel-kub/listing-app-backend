@@ -1,5 +1,6 @@
 from fastapi import FastAPI, BackgroundTasks, Request, Header, Depends # type: ignore
-from auth.login import LoginData, login as authenticate, refresh, get_current_user
+from auth.login import LoginData, login as authenticate
+from auth.session import refresh, get_current_user
 from auth.register import * 
 from typing import Annotated
 from user.me import me, my_devices
