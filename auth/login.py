@@ -1,9 +1,25 @@
-import bcrypt  # pyright: ignore[reportMissingImports]
-from fastapi import HTTPException, status  # type: ignore
-from pydantic import BaseModel  # pyright: ignore[reportMissingImports]
+from datetime import datetime, timedelta, timezone
+import hashlib
+import hmac
+import secrets
+from uuid import uuid4
 
+import bcrypt
+from fastapi import BackgroundTasks, HTTPException, status  
+from pydantic import BaseModel 
 import db
 from auth.session import create_session
+import os
+from message.email import reset_password_email as mail
+
+
+OTP_SECRET = os.environ["OTP_SECRET"].encode("utf-8")
+
+
+def hash_otp(user_id: str, purpose: str, code: str) -> str:
+    message = f"{user_id}:{purpose}:{code}".encode("utf-8")
+    return hmac.new(OTP_SECRET, message, hashlib.sha256).hexdigest()
+
 
 
 class LoginData(BaseModel):
