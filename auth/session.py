@@ -45,8 +45,7 @@ def create_session(
     session_id = str(uuid.uuid4())
     refresh_token = secrets.token_urlsafe(48)
     now = datetime.now(timezone.utc).replace(tzinfo=None)
-    cursor = db.connection.cursor()
-    try:
+    with db.cursor() as cursor:
         cursor.execute(
             """INSERT INTO sessions
                (id, user_id, token_hash, device_type, device_name, user_agent, ip_address,
@@ -56,9 +55,6 @@ def create_session(
              device_type, device_name, user_agent, ip,
              now, now, now + REFRESH_TTL),
         )
-        db.connection.commit()
-    finally:
-        cursor.close()
 
     return _session_tokens(user_id, session_id, refresh_token)
 
@@ -74,27 +70,31 @@ def _session_tokens(user_id: str, session_id: str, refresh_token: str):
 
 def refresh(refresh_token: str):
     token_hash = _hash_token(refresh_token)
+    print(f"Refreshing session with token hash: {token_hash}")
     now = datetime.now(timezone.utc).replace(tzinfo=None)
-    mycursor = db.connection.cursor()
-    mycursor.execute(
-        "SELECT id, user_id FROM sessions "
-        "WHERE token_hash = %s AND revoked_at IS NULL AND expires_at > %s",
-        (token_hash, now),
-    )
-    row = mycursor.fetchone()
-    if row is None:
-        mycursor.close()
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Sesja wygasła")
+    print(f"Current time: {now.isoformat()}")
+    with db.cursor() as cursor:
+        cursor.execute(
+            "SELECT id, user_id FROM sessions "
+            "WHERE token_hash = %s AND revoked_at IS NULL AND expires_at > %s",
+            (token_hash, now),
+        )
+        row = cursor.fetchone()
+        if row is None:
+            print("No session found")
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Sesja wygasła")
 
-    session_id, user_id = row
-    new_refresh = secrets.token_urlsafe(48) 
-    mycursor.execute(
-        "UPDATE sessions SET prev_token_hash = token_hash, token_hash = %s, "
-        "rotated_at = %s, last_used_at = %s, expires_at = %s WHERE id = %s",
-        (_hash_token(new_refresh), now, now, now + REFRESH_TTL, session_id),
-    )
-    db.connection.commit()
-    mycursor.close()
+        session_id, user_id = row
+        new_refresh = secrets.token_urlsafe(48)
+        cursor.execute(
+            "UPDATE sessions SET prev_token_hash = token_hash, token_hash = %s, "
+            "rotated_at = %s, last_used_at = %s, expires_at = %s "
+            "WHERE id = %s AND token_hash = %s AND revoked_at IS NULL AND expires_at > %s",
+            (_hash_token(new_refresh), now, now, now + REFRESH_TTL, session_id, token_hash, now),
+        )
+        
+        if cursor.rowcount != 1:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Sesja wygasła")
 
     return _session_tokens(user_id, session_id, new_refresh)
 

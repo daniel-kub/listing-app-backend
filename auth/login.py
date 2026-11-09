@@ -30,13 +30,14 @@ class LoginData(BaseModel):
 
 
 def login(data: LoginData, user_agent: str | None, ip: str | None):
-    mycursor = db.connection.cursor()
-    query = "SELECT id, password_hash, email_verified_at, is_active FROM users WHERE email = %s"
-    mycursor.execute(query, (data.login,))
-    myresult = mycursor.fetchone()
+    with db.cursor() as cursor:
+        cursor.execute(
+            "SELECT id, password_hash, email_verified_at, is_active FROM users WHERE email = %s",
+            (data.login,),
+        )
+        myresult = cursor.fetchone()
 
     if myresult is None:
-        mycursor.close()
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Niepoprawny login lub hasło",
             headers={"WWW-Authenticate": "Bearer"})
@@ -44,22 +45,17 @@ def login(data: LoginData, user_agent: str | None, ip: str | None):
     user_id, password_hash, verified_at, is_active = myresult
 
     if verified_at is None:
-        mycursor.close()
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Wymagana weryfikacja emaila")
     if is_active == 0:
-        mycursor.close()
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Twoje konto zostało zbanowane")
     if not password_hash:
-        mycursor.close()
         raise HTTPException(status_code=status.HTTP_405_METHOD_NOT_ALLOWED,
             detail="Konto wymaga logowania poprzez platforme",
             headers={"WWW-Authenticate": "Bearer"})
 
     if not bcrypt.checkpw(data.password.encode("utf-8"), password_hash.encode("utf-8")):
-        mycursor.close()
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Niepoprawny login lub hasło")
 
-    mycursor.close()
     return create_session(
         user_id, user_agent, ip,
         device_name=data.device_name,

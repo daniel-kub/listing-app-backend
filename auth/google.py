@@ -6,6 +6,7 @@ from fastapi import HTTPException # pyright: ignore[reportMissingImports]
 from pydantic import BaseModel # type: ignore
 from google.oauth2 import id_token # type: ignore
 from google.auth.transport import requests # type: ignore
+from mysql.connector.errors import IntegrityError
 
 import db
 from auth.session import create_session
@@ -58,31 +59,14 @@ def google_login(data: GoogleLoginRequest, request_user_agent: str | None, reque
         device_type=data.device_type,
     )
 def _get_or_create_google_user(google_id: str, email: str) -> str:
-    cursor = db.connection.cursor()
-    try:
-        cursor.execute(
-            "SELECT u.id, u.is_active FROM oauth_accounts AS o "
-            "JOIN users AS u ON u.id = o.user_id "
-            "WHERE o.provider = %s AND o.provider_user_id = %s",
-            ("google", google_id),
-        )
-        user = cursor.fetchone()
-        if user is not None:
-            user_id, is_active = user
-            if not is_active:
-                raise HTTPException(status_code=401, detail="Twoje konto zostało zbanowane")
+    with db.cursor() as cursor:
+        user_id = _find_google_user(cursor, google_id)
+        if user_id is not None:
             return user_id
 
-        cursor.execute("SELECT id FROM users WHERE email = %s", (email,))
-        if cursor.fetchone() is not None:
-            raise HTTPException(
-                status_code=409,
-                detail="Konto z tym adresem email już istnieje. Zaloguj się dotychczasową metodą.",
-            )
-
-        user_id = str(uuid.uuid4())
-        db.connection.start_transaction()
-        try:
+    user_id = str(uuid.uuid4())
+    try:
+        with db.cursor(transaction=True) as cursor:
             cursor.execute(
                 "INSERT INTO users (id, email, email_verified_at) "
                 "VALUES (%s, %s, UTC_TIMESTAMP(3))",
@@ -94,10 +78,34 @@ def _get_or_create_google_user(google_id: str, email: str) -> str:
                 "VALUES (%s, %s, %s, %s, %s)",
                 (str(uuid.uuid4()), user_id, "google", google_id, email),
             )
-            db.connection.commit()
-        except Exception:
-            db.connection.rollback()
+    except IntegrityError as exc:
+        if exc.errno != 1062:
             raise
-        return user_id
-    finally:
-        cursor.close()
+        with db.cursor() as cursor:
+            existing_user_id = _find_google_user(cursor, google_id)
+            if existing_user_id is not None:
+                return existing_user_id
+            cursor.execute("SELECT id FROM users WHERE email = %s", (email,))
+            if cursor.fetchone() is None:
+                raise
+        raise HTTPException(
+            status_code=409,
+            detail="Konto z tym adresem email już istnieje. Zaloguj się dotychczasową metodą.",
+        ) from exc
+    return user_id
+
+
+def _find_google_user(cursor, google_id: str) -> str | None:
+    cursor.execute(
+        "SELECT u.id, u.is_active FROM oauth_accounts AS o "
+        "JOIN users AS u ON u.id = o.user_id "
+        "WHERE o.provider = %s AND o.provider_user_id = %s",
+        ("google", google_id),
+    )
+    user = cursor.fetchone()
+    if user is None:
+        return None
+    user_id, is_active = user
+    if not is_active:
+        raise HTTPException(status_code=401, detail="Twoje konto zostało zbanowane")
+    return user_id
