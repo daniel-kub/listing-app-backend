@@ -9,14 +9,14 @@ from message.email import register_email
 from auth.otp import store_otp
 
 class RegisterData(BaseModel):
-    login: str
+    email: str
     password: str
 
 class VerifyEmailData(BaseModel):
     email: str
     code: str
 
-def register(login: str,password: str,background_task: BackgroundTasks,):
+def register(email: str,password: str,background_task: BackgroundTasks,):
     user_id = str(uuid4())
 
     password_hash = bcrypt.hashpw(
@@ -28,7 +28,7 @@ def register(login: str,password: str,background_task: BackgroundTasks,):
         with db.cursor(transaction=True) as cursor:
             cursor.execute(
                 "INSERT INTO listing_app.users (id, email, password_hash) VALUES (%s, %s, %s)",
-                (user_id, login, password_hash),
+                (user_id, email, password_hash),
             )
             otp_code = store_otp(cursor, user_id, "register")
     except IntegrityError as exc:
@@ -37,7 +37,7 @@ def register(login: str,password: str,background_task: BackgroundTasks,):
         with db.cursor() as cursor:
             cursor.execute(
                 "SELECT email_verified_at FROM listing_app.users WHERE email = %s",
-                (login,),
+                (email,),
             )
             info = cursor.fetchone()
         if info is None:
@@ -52,7 +52,7 @@ def register(login: str,password: str,background_task: BackgroundTasks,):
             detail="Konto już zarejestrowane, lecz nie przeszło weryfikacji.",
         ) from exc
 
-    background_task.add_task(register_email, login, otp_code)
+    background_task.add_task(register_email, email, otp_code)
     return {
         "register": "Zarejestrowano poprawnie, czekaj na email"
     }

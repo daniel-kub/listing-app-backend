@@ -1,4 +1,5 @@
 import db
+from fastapi import HTTPException
 def me(user):
     with db.cursor() as cursor:
         cursor.execute("SELECT email from users WHERE id = %s", (user["user_id"],))
@@ -9,7 +10,7 @@ def my_devices(user):
     with db.cursor() as cursor:
         cursor.execute("SELECT device_type, device_name, id, (id = %s) AS if_this_device FROM sessions WHERE user_id = %s",(session_id, user_id))
         rows = cursor.fetchall()
-
+        print(f"Fetched {len(rows)} devices for user {user_id}")
     return [
         {
             "device_type": device_type,

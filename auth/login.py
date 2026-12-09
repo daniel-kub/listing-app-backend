@@ -23,7 +23,7 @@ def hash_otp(user_id: str, purpose: str, code: str) -> str:
 
 
 class LoginData(BaseModel):
-    login: str
+    email: str
     password: str
     device_name: str | None = None
     device_type: str | None = None
@@ -33,7 +33,7 @@ def login(data: LoginData, user_agent: str | None, ip: str | None):
     with db.cursor() as cursor:
         cursor.execute(
             "SELECT id, password_hash, email_verified_at, is_active FROM users WHERE email = %s",
-            (data.login,),
+            (data.email,),
         )
         myresult = cursor.fetchone()
 

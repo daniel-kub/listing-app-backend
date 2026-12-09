@@ -101,12 +101,67 @@ def refresh(refresh_token: str):
 
 bearer = HTTPBearer()
 
+
 def get_current_user(creds=Depends(bearer)):
-    """Sesja na czas działania aplikacji: sprawdza tylko podpis JWT, bez bazy."""
+    """Weryfikuje JWT oraz aktywność sesji w bazie."""
     try:
-        payload = jwt.decode(creds.credentials, JWT_SECRET, algorithms=["HS256"])
+        payload = jwt.decode(
+            creds.credentials,
+            JWT_SECRET,
+            algorithms=["HS256"]
+        )
+
+        print(f"Decoded JWT payload: {payload}")
+
+        with db.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT id
+                FROM sessions
+                WHERE id = %s
+                  AND revoked_at IS NULL
+                  AND expires_at > UTC_TIMESTAMP(3)
+                """,
+                (payload["sid"],)
+            )
+
+            row = cursor.fetchone()
+
+        if row is None:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Sesja wygasła"
+            )
+
     except jwt.ExpiredSignatureError:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Token wygasł")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Token wygasł"
+        )
+
     except jwt.InvalidTokenError:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Nieprawidłowy token")
-    return {"user_id": payload["sub"], "session_id": payload["sid"]}
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Nieprawidłowy token"
+        )
+
+    return {
+        "user_id": payload["sub"],
+        "session_id": payload["sid"]
+    }
+
+
+def logout(session_id: str):
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    with db.cursor() as cursor:
+        cursor.execute(
+            "UPDATE sessions SET revoked_at = %s WHERE id = %s AND revoked_at IS NULL",
+            (now, session_id),
+        )
+def logout_device(session_id: str, user_id: str):
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    with db.cursor() as cursor:
+        cursor.execute(
+            "UPDATE sessions SET revoked_at = %s WHERE id = %s AND user_id = %s AND revoked_at IS NULL",
+            (now, session_id, user_id),
+        )

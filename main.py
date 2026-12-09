@@ -1,6 +1,6 @@
 from fastapi import FastAPI, BackgroundTasks, Request, Header, Depends # type: ignore
 from auth.login import LoginData, login as authenticate
-from auth.session import refresh, get_current_user
+from auth.session import logout, refresh, get_current_user
 from auth.register import * 
 from typing import Annotated
 from message import email
@@ -40,3 +40,9 @@ def reset_password_endpoint(email:str, background_task:BackgroundTasks):
 @app.post("/api/auth/reset-password/verify")
 def verify_reset_password_endpoint(password_change: PasswordChange):
     return verify_change_password_otp(password_change.email, password_change.code, password_change.new_password)
+@app.delete("/api/auth/logout")
+def logout_endpoint(user=Depends(get_current_user)):
+    return logout(user["session_id"])
+@app.delete("/api/auth/logout/device")
+def logout_device_endpoint(session_id: Annotated[str, Header()], user=Depends(get_current_user)):
+    return logout(session_id, user["user_id"])
