@@ -1,6 +1,6 @@
 from fastapi import FastAPI, BackgroundTasks, Request, Header, Depends # type: ignore
 from auth.login import LoginData, login as authenticate
-from auth.session import logout, refresh, get_current_user
+from auth.session import logout, logout_device, refresh, get_current_user
 from auth.register import * 
 from typing import Annotated
 from message import email
@@ -45,4 +45,4 @@ def logout_endpoint(user=Depends(get_current_user)):
     return logout(user["session_id"])
 @app.delete("/api/auth/logout/device")
 def logout_device_endpoint(session_id: Annotated[str, Header()], user=Depends(get_current_user)):
-    return logout(session_id, user["user_id"])
+    return logout_device(session_id)

@@ -8,15 +8,15 @@ def my_devices(user):
     user_id=user['user_id']
     session_id=user['session_id']
     with db.cursor() as cursor:
-        cursor.execute("SELECT device_type, device_name, id, (id = %s) AS if_this_device FROM sessions WHERE user_id = %s",(session_id, user_id))
+        cursor.execute("SELECT device_type, device_name, id, (id = %s) AS is_this_device, revoked_at FROM sessions WHERE user_id = %s",(session_id, user_id))
         rows = cursor.fetchall()
-        print(f"Fetched {len(rows)} devices for user {user_id}")
     return [
         {
             "device_type": device_type,
             "device_name": device_name,
             "id": sid,
-            "if_this_device": bool(if_this_device),
+            "is_this_device": bool(is_this_device),
+            "is_logged_out": bool(revoked_at)
         }
-        for device_type, device_name, sid, if_this_device in rows
+        for device_type, device_name, sid, is_this_device, revoked_at in rows
     ]

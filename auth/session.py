@@ -111,8 +111,6 @@ def get_current_user(creds=Depends(bearer)):
             algorithms=["HS256"]
         )
 
-        print(f"Decoded JWT payload: {payload}")
-
         with db.cursor() as cursor:
             cursor.execute(
                 """
@@ -158,10 +156,10 @@ def logout(session_id: str):
             "UPDATE sessions SET revoked_at = %s WHERE id = %s AND revoked_at IS NULL",
             (now, session_id),
         )
-def logout_device(session_id: str, user_id: str):
+def logout_device(session_id: str):
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     with db.cursor() as cursor:
         cursor.execute(
-            "UPDATE sessions SET revoked_at = %s WHERE id = %s AND user_id = %s AND revoked_at IS NULL",
-            (now, session_id, user_id),
+            "UPDATE sessions SET revoked_at = %s WHERE id = %s AND revoked_at IS NULL",
+            (now, session_id, ),
         )
