@@ -1,0 +1,72 @@
+from typing import Annotated
+
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Request, status  # type: ignore
+
+from auth.google import GoogleLoginRequest, google_login
+from auth.login import LoginData, login
+from auth.otp import (
+    PURPOSE_REGISTER,
+    PURPOSE_RESET_PASSWORD,
+    PasswordChange,
+    send_otp,
+    verify_change_password_otp,
+    verify_email_otp,
+)
+from auth.register import RegisterData, VerifyEmailData, register
+from auth.session import get_current_user, refresh, revoke_session
+
+router = APIRouter(prefix="/api/auth", tags=["auth"])
+
+
+@router.post("/login")
+def login_endpoint(data: LoginData, request: Request):
+    return login(data, request.headers.get("user-agent"), request.client.host)
+
+
+@router.post("/google")
+def google_login_endpoint(data: GoogleLoginRequest, request: Request):
+    return google_login(data, request.headers.get("user-agent"), request.client.host)
+
+
+@router.post("/register")
+def register_endpoint(data: RegisterData, background_task: BackgroundTasks):
+    return register(data.email, data.password, background_task)
+
+
+@router.post("/verify-email")
+def verify_email_endpoint(data: VerifyEmailData):
+    return verify_email_otp(data.email, data.code)
+
+
+@router.get("/register/new-otp")
+def new_register_otp_endpoint(email: str, background_task: BackgroundTasks):
+    return send_otp(email, PURPOSE_REGISTER, background_task)
+
+
+@router.post("/reset-password")
+def reset_password_endpoint(email: str, background_task: BackgroundTasks):
+    return send_otp(email, PURPOSE_RESET_PASSWORD, background_task)
+
+
+@router.post("/reset-password/verify")
+def verify_reset_password_endpoint(data: PasswordChange):
+    return verify_change_password_otp(data.email, data.code, data.new_password)
+
+
+@router.post("/session_token")
+def new_session_token_endpoint(refresh_token: Annotated[str, Header()]):
+    return refresh(refresh_token)
+
+
+@router.delete("/logout")
+def logout_endpoint(user=Depends(get_current_user)):
+    revoke_session(user["user_id"], user["session_id"])
+    return {"message": "Wylogowano"}
+
+
+@router.delete("/logout/device")
+def logout_device_endpoint(session_id: Annotated[str, Header()], user=Depends(get_current_user)):
+    # revoke_session sprawdza user_id, więc nie da się wylogować cudzej sesji.
+    if not revoke_session(user["user_id"], session_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Nie znaleziono aktywnej sesji")
+    return {"message": "Urządzenie wylogowane"}

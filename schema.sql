@@ -25,7 +25,7 @@ CREATE TABLE oauth_accounts (
 CREATE TABLE otp_codes (
     id          CHAR(36)     NOT NULL DEFAULT (UUID()),
     user_id     CHAR(36)     NOT NULL,
-    purpose     VARCHAR(30)  NOT NULL,              -- 'password_reset', 'email_verify'
+    purpose     VARCHAR(30)  NOT NULL,              -- 'register', 'reset_password'
     code_hash   CHAR(64)     NOT NULL,              -- HMAC-SHA256 (hex) kodu, z sekretem serwera; NIE sam kod
     attempts    TINYINT UNSIGNED NOT NULL DEFAULT 0,-- licznik błędnych prób (limit np. 5)
     expires_at  DATETIME(3)  NOT NULL,              -- np. teraz + 10 minut

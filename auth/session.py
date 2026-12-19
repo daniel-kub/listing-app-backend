@@ -1,23 +1,24 @@
 import hashlib
-import os
 import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
 
-import jwt  # type: ignore
+import jwt  # type: ignore  # PyJWT
 from fastapi import Depends, HTTPException, status  # type: ignore
 from fastapi.security import HTTPBearer  # type: ignore
-from pydantic import BaseModel  # type: ignore
 
+import config
 import db
 
-JWT_SECRET = os.environ["JWT_SECRET"]
 ACCESS_TTL = timedelta(minutes=15)
 REFRESH_TTL = timedelta(days=30)
+# Okno, w którym ponowne użycie poprzedniego refresh tokenu traktujemy jako
+# wyścig klienta (np. dwa równoległe odświeżenia), a nie kradzież.
+REUSE_GRACE = timedelta(seconds=30)
 
 
-class RefreshData(BaseModel):
-    refresh_token: str
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
 def _hash_token(token: str) -> str:
@@ -32,7 +33,20 @@ def _make_access_token(user_id: str, session_id: str) -> str:
         "iat": now,
         "exp": now + ACCESS_TTL,
     }
-    return jwt.encode(payload, JWT_SECRET, algorithm="HS256")
+    return jwt.encode(payload, config.JWT_SECRET, algorithm="HS256")
+
+
+def _session_tokens(user_id: str, session_id: str, refresh_token: str):
+    return {
+        "access_token": _make_access_token(user_id, session_id),
+        "refresh_token": refresh_token,
+        "token_type": "bearer",
+        "expires_in": int(ACCESS_TTL.total_seconds()),
+    }
+
+
+def _expired():
+    return HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Sesja wygasła")
 
 
 def create_session(
@@ -44,7 +58,7 @@ def create_session(
 ):
     session_id = str(uuid.uuid4())
     refresh_token = secrets.token_urlsafe(48)
-    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    now = _utcnow()
     with db.cursor() as cursor:
         cursor.execute(
             """INSERT INTO sessions
@@ -59,107 +73,98 @@ def create_session(
     return _session_tokens(user_id, session_id, refresh_token)
 
 
-def _session_tokens(user_id: str, session_id: str, refresh_token: str):
-    return {
-        "access_token": _make_access_token(user_id, session_id),
-        "refresh_token": refresh_token,
-        "token_type": "bearer",
-        "expires_in": int(ACCESS_TTL.total_seconds()),
-    }
-
-
 def refresh(refresh_token: str):
     token_hash = _hash_token(refresh_token)
-    print(f"Refreshing session with token hash: {token_hash}")
-    now = datetime.now(timezone.utc).replace(tzinfo=None)
-    print(f"Current time: {now.isoformat()}")
-    with db.cursor() as cursor:
+    now = _utcnow()
+    new_refresh = secrets.token_urlsafe(48)
+
+    with db.cursor(transaction=True) as cursor:
         cursor.execute(
-            "SELECT id, user_id FROM sessions "
-            "WHERE token_hash = %s AND revoked_at IS NULL AND expires_at > %s",
+            "SELECT s.id, s.user_id FROM sessions AS s JOIN users AS u ON u.id = s.user_id "
+            "WHERE s.token_hash = %s AND s.revoked_at IS NULL AND s.expires_at > %s "
+            "AND u.is_active = 1 FOR UPDATE",
             (token_hash, now),
         )
         row = cursor.fetchone()
+
         if row is None:
-            print("No session found")
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Sesja wygasła")
+            _handle_reused_token(cursor, token_hash, now)
+        else:
+            session_id, user_id = row
+            cursor.execute(
+                "UPDATE sessions SET prev_token_hash = token_hash, token_hash = %s, "
+                "rotated_at = %s, last_used_at = %s, expires_at = %s WHERE id = %s",
+                (_hash_token(new_refresh), now, now, now + REFRESH_TTL, session_id),
+            )
 
-        session_id, user_id = row
-        new_refresh = secrets.token_urlsafe(48)
-        cursor.execute(
-            "UPDATE sessions SET prev_token_hash = token_hash, token_hash = %s, "
-            "rotated_at = %s, last_used_at = %s, expires_at = %s "
-            "WHERE id = %s AND token_hash = %s AND revoked_at IS NULL AND expires_at > %s",
-            (_hash_token(new_refresh), now, now, now + REFRESH_TTL, session_id, token_hash, now),
-        )
-        
-        if cursor.rowcount != 1:
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Sesja wygasła")
-
+    # Wyjątek dopiero po zatwierdzeniu transakcji, żeby unieważnienie sesji
+    # przy wykrytej kradzieży nie zostało wycofane.
+    if row is None:
+        raise _expired()
     return _session_tokens(user_id, session_id, new_refresh)
+
+
+def _handle_reused_token(cursor, token_hash: str, now: datetime):
+    """Ktoś użył poprzedniego (już zrotowanego) refresh tokenu.
+
+    Poza krótkim oknem tolerancji oznacza to, że token wyciekł:
+    unieważniamy całą sesję, żeby wylogować również złodzieja.
+    """
+    cursor.execute(
+        "SELECT id, rotated_at FROM sessions "
+        "WHERE prev_token_hash = %s AND revoked_at IS NULL FOR UPDATE",
+        (token_hash,),
+    )
+    row = cursor.fetchone()
+    if row is None:
+        return
+    session_id, rotated_at = row
+    if rotated_at is not None and now - rotated_at <= REUSE_GRACE:
+        return
+    cursor.execute("UPDATE sessions SET revoked_at = %s WHERE id = %s", (now, session_id))
+
+
+def revoke_session(user_id: str, session_id: str) -> bool:
+    with db.cursor() as cursor:
+        cursor.execute(
+            "UPDATE sessions SET revoked_at = UTC_TIMESTAMP(3) "
+            "WHERE id = %s AND user_id = %s AND revoked_at IS NULL",
+            (session_id, user_id),
+        )
+        return cursor.rowcount == 1
+
+
+def revoke_all_sessions(cursor, user_id: str):
+    cursor.execute(
+        "UPDATE sessions SET revoked_at = UTC_TIMESTAMP(3) WHERE user_id = %s AND revoked_at IS NULL",
+        (user_id,),
+    )
 
 
 bearer = HTTPBearer()
 
 
 def get_current_user(creds=Depends(bearer)):
-    """Weryfikuje JWT oraz aktywność sesji w bazie."""
+    """Weryfikuje JWT oraz to, czy sesja jest aktywna, a konto niezbanowane.
+
+    Dzięki sprawdzeniu w bazie wylogowanie i ban działają od razu,
+    a nie dopiero po wygaśnięciu access tokenu.
+    """
     try:
-        payload = jwt.decode(
-            creds.credentials,
-            JWT_SECRET,
-            algorithms=["HS256"]
-        )
-
-        with db.cursor() as cursor:
-            cursor.execute(
-                """
-                SELECT id
-                FROM sessions
-                WHERE id = %s
-                  AND revoked_at IS NULL
-                  AND expires_at > UTC_TIMESTAMP(3)
-                """,
-                (payload["sid"],)
-            )
-
-            row = cursor.fetchone()
-
-        if row is None:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Sesja wygasła"
-            )
-
+        payload = jwt.decode(creds.credentials, config.JWT_SECRET, algorithms=["HS256"])
     except jwt.ExpiredSignatureError:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Token wygasł"
-        )
-
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Token wygasł")
     except jwt.InvalidTokenError:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Nieprawidłowy token"
-        )
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Nieprawidłowy token")
 
-    return {
-        "user_id": payload["sub"],
-        "session_id": payload["sid"]
-    }
-
-
-def logout(session_id: str):
-    now = datetime.now(timezone.utc).replace(tzinfo=None)
     with db.cursor() as cursor:
         cursor.execute(
-            "UPDATE sessions SET revoked_at = %s WHERE id = %s AND revoked_at IS NULL",
-            (now, session_id),
+            "SELECT 1 FROM sessions AS s JOIN users AS u ON u.id = s.user_id "
+            "WHERE s.id = %s AND s.user_id = %s AND s.revoked_at IS NULL "
+            "AND s.expires_at > UTC_TIMESTAMP(3) AND u.is_active = 1",
+            (payload["sid"], payload["sub"]),
         )
-def logout_device(session_id: str):
-    now = datetime.now(timezone.utc).replace(tzinfo=None)
-    with db.cursor() as cursor:
-        cursor.execute(
-            "UPDATE sessions SET revoked_at = %s WHERE id = %s AND revoked_at IS NULL",
-            (now, session_id, ),
-        )
+        if cursor.fetchone() is None:
+            raise _expired()
+
+    return {"user_id": payload["sub"], "session_id": payload["sid"]}
