@@ -12,7 +12,7 @@ from auth.otp import (
     verify_change_password_otp,
     verify_email_otp,
 )
-from auth.register import RegisterData, VerifyEmailData, register
+from auth.register import EmailData, RegisterData, VerifyEmailData, register
 from auth.session import get_current_user, refresh, revoke_session
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -38,14 +38,14 @@ def verify_email_endpoint(data: VerifyEmailData):
     return verify_email_otp(data.email, data.code)
 
 
-@router.get("/register/new-otp")
-def new_register_otp_endpoint(email: str, background_task: BackgroundTasks):
-    return send_otp(email, PURPOSE_REGISTER, background_task)
+@router.post("/register/new-otp")
+def new_register_otp_endpoint(data: EmailData, background_task: BackgroundTasks):
+    return send_otp(data.email, PURPOSE_REGISTER, background_task)
 
 
 @router.post("/reset-password")
-def reset_password_endpoint(email: str, background_task: BackgroundTasks):
-    return send_otp(email, PURPOSE_RESET_PASSWORD, background_task)
+def reset_password_endpoint(data: EmailData, background_task: BackgroundTasks):
+    return send_otp(data.email, PURPOSE_RESET_PASSWORD, background_task)
 
 
 @router.post("/reset-password/verify")

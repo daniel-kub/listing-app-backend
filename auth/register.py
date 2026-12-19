@@ -15,6 +15,10 @@ class RegisterData(BaseModel):
     password: NewPassword
 
 
+class EmailData(BaseModel):
+    email: str
+
+
 class VerifyEmailData(BaseModel):
     email: str
     code: str

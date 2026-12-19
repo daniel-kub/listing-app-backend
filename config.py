@@ -26,6 +26,16 @@ EMAIL_NAME = _required("EMAIL_NAME")
 EMAIL_PASSWORD = _required("EMAIL_PASSWORD")
 EMAIL_PORT = int(_required("EMAIL_PORT"))
 
-OTP_SECRET = _required("OTP_SECRET").encode("utf-8")
-JWT_SECRET = _required("JWT_SECRET")
+def _secret(name: str, min_length: int = 32) -> str:
+    value = _required(name)
+    if len(value) < min_length:
+        raise RuntimeError(
+            f"{name} jest za krótki (min. {min_length} znaków). Wygeneruj nowy: "
+            'python3 -c "import secrets; print(secrets.token_urlsafe(48))"'
+        )
+    return value
+
+
+OTP_SECRET = _secret("OTP_SECRET").encode("utf-8")
+JWT_SECRET = _secret("JWT_SECRET")
 GOOGLE_CLIENT_IDS = [v.strip() for v in _required("GOOGLE_CLIENT_IDS").split(",") if v.strip()]

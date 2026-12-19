@@ -11,27 +11,27 @@ With communication with programmer use polish language
 ## Commands
 
 ```sh
-pip install -r requirements.txt   # note: .venv is currently near-empty; deps are installed in the global Python 3.14
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt   # requirements.txt lists direct deps only
 
 # Local MySQL (port 127.0.0.1:3306, db listing_app, user app / password)
 docker compose -f db-docker/docker-compose.yml up -d --wait mysql
 docker compose -f db-docker/docker-compose.yml stop mysql
 
 # Run API with reload
-fastapi dev main.py        # or: uvicorn main:app --reload
+.venv/bin/fastapi dev main.py
 ```
 
-There are no tests, linter, or formatter configured. Importing `db` opens the MySQL pool immediately, so importing `main` without a reachable DB fails — use `python3 -m py_compile` for a syntax-only check.
+There is no test suite, linter, or formatter in the repo. Importing `db` opens the MySQL pool immediately, so importing `main` without a reachable DB fails — use `python3 -m py_compile` for a syntax-only check.
 
 The user develops on more than one machine: `git fetch` and compare with `origin/main` before starting larger changes.
 
 ## Configuration
 
-All config lives in `config.py`, which calls `load_dotenv()` and reads every variable at import time (missing one → `RuntimeError` at startup). Other modules use `config.X`, never `os.environ`. Variables are listed in `.env.example`; `EMAIL_PORT` must be 465 (SSL) or 587 (STARTTLS).
+All config lives in `config.py`, which calls `load_dotenv()` and reads every variable at import time (missing one → `RuntimeError` at startup). Other modules use `config.X`, never `os.environ`. Variables are listed in `.env.example`; `EMAIL_PORT` must be 465 (SSL) or 587 (STARTTLS); `JWT_SECRET` and `OTP_SECRET` must be at least 32 characters.
 
 ## Architecture
 
-- `main.py` only creates the app and includes routers. Routes live in `auth/router.py` (prefix `/api/auth`) and `user/router.py` (prefix `/api`, all routes require login). Route functions are thin: they pull request data (user-agent, client IP, `BackgroundTasks`) and call plain functions in the feature modules, which raise `HTTPException` directly.
+- `main.py` creates the app, includes routers and starts `maintenance.cleanup_loop` in the lifespan (hourly delete of sessions expired/revoked > 30 days and OTP rows > 1 day). Routes live in `auth/router.py` (prefix `/api/auth`) and `user/router.py` (prefix `/api/user`, every route requires login via router-level `dependencies`; fixed paths like `/me` must be declared before `/{user_id}`). Endpoints that send e-mail are `POST` with a JSON body (`{"email": ...}`), never query params. Route functions are thin: they pull request data (user-agent, client IP, `BackgroundTasks`) and call plain functions in the feature modules, which raise `HTTPException` directly.
 - `db.py` — shared `MySQLConnectionPool` (size 5, `autocommit=True`) guarded by a semaphore. Always use `with db.cursor(transaction=..., dictionary=...) as cursor:`. `transaction=True` gives explicit commit/rollback; otherwise each statement autocommits. `dictionary=True` returns dicts (required by everything in `auth/otp.py`, including `store_otp`); other code uses tuples. When a failed attempt must be persisted (OTP attempt counter, session revocation on token reuse), raise the `HTTPException` *after* the `with` block so the transaction commits.
 - `auth/session.py`:
   - `create_session` stores the **SHA-256 hash** of an opaque refresh token (30 days) in `sessions` and returns an HS256 JWT access token (15 min) with `sub`=user id, `sid`=session id.
@@ -40,10 +40,10 @@ All config lives in `config.py`, which calls `load_dotenv()` and reads every var
   - `revoke_session(user_id, session_id)` always filters by `user_id` — keep it that way so users cannot revoke other users' sessions.
 - `auth/otp.py` — 6-digit codes stored as HMAC-SHA256(`OTP_SECRET`, `user_id:purpose:code`); purposes `register` and `reset_password`; 10 min expiry, 5 attempts, 60 s resend cooldown, max 5 codes/hour. Old codes are marked used, not deleted (they count toward the limit; rows older than a day are purged). `send_otp` returns the same response whether or not the account exists. A successful password reset also verifies the email and revokes all sessions.
 - `auth/passwords.py` — bcrypt helpers and the `NewPassword` pydantic type (8 chars – 72 bytes; bcrypt 5.x raises on >72 bytes). `verify_password` runs a dummy check for missing users/OAuth-only accounts to avoid timing leaks.
-- `auth/login.py` — the password is checked **before** revealing anything about account state (banned, unverified, OAuth-only) — preserve this order.
+- `auth/login.py` — the password is checked **before** revealing anything about account state (banned, unverified, OAuth-only) — preserve this order. Rate limited via `auth/rate_limit.py` (in-memory sliding window: 30 attempts/min per IP, 5 failures/15 min per email+IP → 429 with `Retry-After`). The limiter is per process — with multiple workers it needs a shared store.
 - `auth/google.py` — verifies the Google ID token against `GOOGLE_CLIENT_IDS`. An existing *unverified* account with the same email is taken over (password cleared); a verified non-Google account gets 409.
 - `message/email.py` — synchronous `smtplib` senders sharing one `_send`, run as background tasks.
-- `user/me.py` — `/api/me` and `/api/user/devices` (all sessions, with `is_this_device` and `is_logged_out`).
+- `user/me.py` — `/api/user/me`, `/api/user/devices` (all sessions, with `is_this_device`; `is_logged_out` = revoked or expired) and `public_profile` for `/api/user/{user_id}` (only non-sensitive fields: no email).
 
 ## Database
 
