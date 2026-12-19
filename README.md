@@ -1,0 +1,363 @@
+# Listing App — backend
+
+Backend aplikacji z ogłoszeniami (marketplace), napisany w **FastAPI** z bazą **MySQL**.
+
+Obecnie gotowy jest moduł kont użytkowników: rejestracja z weryfikacją e-mail, logowanie hasłem i przez Google, reset hasła, sesje na wielu urządzeniach oraz zarządzanie urządzeniami. Moduł ogłoszeń jest w przygotowaniu.
+
+## Spis treści
+
+- [Stack](#stack)
+- [Najważniejsze rozwiązania](#najważniejsze-rozwiązania)
+- [Uruchomienie](#uruchomienie)
+- [Struktura projektu](#struktura-projektu)
+- [API](#api)
+  - [Konwencje](#konwencje)
+  - [Przepływ tokenów](#przepływ-tokenów)
+  - [Rejestracja i weryfikacja e-mail](#rejestracja-i-weryfikacja-e-mail)
+  - [Logowanie](#logowanie)
+  - [Sesja i wylogowanie](#sesja-i-wylogowanie)
+  - [Reset hasła](#reset-hasła)
+  - [Użytkownik](#użytkownik)
+  - [Limity](#limity)
+- [Baza danych](#baza-danych)
+
+## Stack
+
+| Warstwa | Technologia |
+|---|---|
+| Framework | FastAPI, Uvicorn |
+| Baza danych | MySQL 8 (`mysql-connector-python`, pula połączeń) |
+| Hasła | bcrypt |
+| Tokeny | JWT HS256 (PyJWT) + nieprzezroczyste refresh tokeny |
+| Logowanie Google | `google-auth` (weryfikacja ID tokenu) |
+| E-mail | SMTP (`smtplib`), wysyłka w tle przez `BackgroundTasks` |
+
+## Najważniejsze rozwiązania
+
+- **Krótki access token, rotowany refresh token.** Access token (JWT) żyje 15 minut. Refresh token (30 dni) jest przy każdym odświeżeniu wymieniany na nowy, a w bazie trzymany jest tylko jego hash SHA-256.
+- **Wykrywanie kradzieży tokenu.** Użycie już wymienionego refresh tokenu, po krótkim oknie tolerancji, unieważnia całą sesję. Wylogowuje to zarówno właściciela, jak i złodzieja.
+- **Natychmiastowe wylogowanie i ban.** Każde żądanie sprawdza w bazie, czy sesja jest aktywna, a konto nie jest zbanowane. Nie trzeba czekać, aż access token wygaśnie.
+- **Kody OTP bez przechowywania kodu.** W bazie jest tylko HMAC-SHA256 z sekretem serwera. Kod ważny jest 10 minut i ma limit 5 prób. Weryfikacja działa w transakcji z blokadą wierszy (`SELECT … FOR UPDATE`).
+- **Brak wycieku informacji o kontach.** Logowanie najpierw sprawdza hasło, a dopiero potem zdradza stan konta (niezweryfikowane, zbanowane). Wysyłka kodów zwraca tę samą odpowiedź niezależnie od tego, czy konto istnieje. Dla nieistniejących kont wykonywane jest sztuczne porównanie bcrypt, żeby czas odpowiedzi był taki sam.
+- **Limity.** Liczba prób logowania i wysyłek kodów jest ograniczona (szczegóły w sekcji [Limity](#limity)).
+- **Reset hasła wylogowuje wszystkie urządzenia.**
+- **Ochrona przed zajęciem adresu e-mail.** Niezweryfikowane konto założone na cudzy adres zostaje przejęte przez właściciela, gdy zaloguje się przez Google. Hasło ustawione przez nieznaną osobę jest wtedy kasowane.
+- **Sprzątanie bazy.** Zadanie w tle co godzinę usuwa stare sesje i kody OTP.
+
+## Uruchomienie
+
+### Wymagania
+
+- Python 3.10+ (projekt rozwijany na 3.14)
+- MySQL 8: lokalnie albo w Dockerze (gotowa konfiguracja w `db-docker/`)
+- Konto SMTP do wysyłki maili (port 465 albo 587)
+- Client ID z Google Cloud Console, jeśli ma działać logowanie przez Google
+
+### 1. Zależności
+
+```sh
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+```
+
+### 2. Baza danych
+
+Najprościej w Dockerze:
+
+```sh
+docker compose -f db-docker/docker-compose.yml up -d --wait mysql
+```
+
+Baza `listing_app` będzie dostępna na `127.0.0.1:3306` (użytkownik `app`, hasło `password`). Schemat z `schema.sql` importuje się automatycznie przy pierwszym uruchomieniu. Więcej informacji jest w [`db-docker/README.md`](db-docker/README.md).
+
+Przy własnym serwerze MySQL wystarczy utworzyć bazę i zaimportować schemat:
+
+```sh
+mysql -u <użytkownik> -p listing_app < schema.sql
+```
+
+### 3. Konfiguracja `.env`
+
+Skopiuj `.env.example` do `.env` i uzupełnij wartości. Brak którejkolwiek zmiennej zatrzymuje start serwera z czytelnym komunikatem.
+
+| Zmienna | Opis |
+|---|---|
+| `DB_HOST`, `DB_USER`, `DB_PASSWORD`, `DB_DB` | Połączenie z MySQL (dla Dockera: `127.0.0.1`, `app`, `password`, `listing_app`) |
+| `EMAIL_SMTP` | Host SMTP, np. `smtp.gmail.com` |
+| `EMAIL_NAME` | Login SMTP, używany też jako nadawca (`From`) |
+| `EMAIL_PASSWORD` | Hasło SMTP (przy Gmailu: hasło aplikacji) |
+| `EMAIL_PORT` | `465` (SSL) albo `587` (STARTTLS) |
+| `JWT_SECRET` | Sekret do podpisywania access tokenów, min. 32 znaki |
+| `OTP_SECRET` | Sekret do hashowania kodów OTP, min. 32 znaki |
+| `GOOGLE_CLIENT_IDS` | Akceptowane Client ID Google, rozdzielone przecinkami (np. web, Android, iOS) |
+
+Sekrety można wygenerować poleceniem:
+
+```sh
+python3 -c "import secrets; print(secrets.token_urlsafe(48))"
+```
+
+> Zmiana `JWT_SECRET` unieważnia wszystkie access tokeny, a zmiana `OTP_SECRET` wszystkie wysłane, jeszcze niewykorzystane kody.
+
+### 4. Start serwera
+
+```sh
+.venv/bin/fastapi dev main.py     # tryb deweloperski z przeładowaniem
+.venv/bin/fastapi run main.py     # tryb produkcyjny
+```
+
+API działa pod `http://localhost:8000`, a interaktywna dokumentacja (Swagger) pod `http://localhost:8000/docs`.
+
+> Za reverse proxy (nginx, Cloudflare) uruchamiaj serwer z `--proxy-headers`. Bez tego limity i lista urządzeń będą widzieć IP proxy zamiast IP użytkownika.
+
+## Struktura projektu
+
+```
+main.py            # aplikacja, podpięcie routerów, zadanie sprzątające
+config.py          # wczytanie i walidacja .env
+db.py              # pula połączeń MySQL i db.cursor()
+maintenance.py     # okresowe usuwanie starych sesji i kodów OTP
+auth/
+  router.py        # endpointy /api/auth/*
+  login.py         # logowanie hasłem + limity prób
+  google.py        # logowanie przez Google
+  register.py      # rejestracja
+  otp.py           # kody OTP: wysyłka, weryfikacja, reset hasła
+  session.py       # tokeny, odświeżanie, unieważnianie sesji
+  passwords.py     # bcrypt i walidacja haseł
+  rate_limit.py    # limiter w pamięci
+user/
+  router.py        # endpointy /api/user/*
+  me.py            # dane użytkownika i lista urządzeń
+message/email.py   # wysyłka maili
+schema.sql         # schemat bazy
+```
+
+## API
+
+### Konwencje
+
+- Wszystkie żądania i odpowiedzi są w formacie JSON.
+- Komunikaty błędów są po polsku i mają postać `{"detail": "…"}`.
+- Błędy walidacji danych zwracają **422** z listą błędów w `detail` (standard FastAPI).
+- Endpointy wymagające zalogowania przyjmują nagłówek `Authorization: Bearer <access_token>`.
+- Brak, błąd albo wygaśnięcie tokenu daje **401** z jednym z komunikatów:
+
+| `detail` | Znaczenie | Co zrobić |
+|---|---|---|
+| `Not authenticated` | Brak nagłówka `Authorization` | Zalogować się |
+| `Token wygasł` | Access token wygasł | [Odświeżyć token](#odświeżenie-tokenu) |
+| `Nieprawidłowy token` | Token uszkodzony albo podrobiony | Zalogować się ponownie |
+| `Sesja wygasła` | Sesja wylogowana, wygasła albo konto zbanowane | Zalogować się ponownie |
+
+### Przepływ tokenów
+
+Logowanie (hasłem albo przez Google) zwraca parę tokenów:
+
+```json
+{
+  "access_token": "eyJhbGciOi…",
+  "refresh_token": "kX9…",
+  "token_type": "bearer",
+  "expires_in": 900
+}
+```
+
+1. Zapisz oba tokeny. Refresh token przechowuj w bezpiecznym magazynie (Keychain / Keystore).
+2. Wysyłaj `access_token` w nagłówku `Authorization: Bearer …`.
+3. Po **401 `Token wygasł`** wywołaj `POST /api/auth/session_token` z refresh tokenem i ponów żądanie.
+4. **Zawsze zapisuj nowy `refresh_token` z odpowiedzi.** Stary przestaje działać od razu.
+5. **Odświeżaj token tylko jednym żądaniem naraz.** Jeśli kilka zapytań dostanie 401 jednocześnie, niech czekają na jedno odświeżenie. Ponowne użycie starego refresh tokenu w ciągu 30 sekund daje 401. Po 30 sekundach jest traktowane jako kradzież i **unieważnia całą sesję**.
+6. Gdy odświeżenie zwróci 401, sesja się skończyła i trzeba zalogować się ponownie.
+
+### Rejestracja i weryfikacja e-mail
+
+#### `POST /api/auth/register`
+
+```json
+{ "email": "jan@example.com", "password": "MocneHaslo123" }
+```
+
+Hasło musi mieć od 8 znaków do 72 bajtów. Po rejestracji na podany adres wysyłany jest 6-cyfrowy kod.
+
+| Status | Odpowiedź |
+|---|---|
+| 200 | `{"register": "Zarejestrowano poprawnie, czekaj na email"}` |
+| 409 | `Konto już zarejestrowane i zweryfikowane` |
+| 409 | `Konto już zarejestrowane, lecz nie przeszło weryfikacji. Poproś o nowy kod albo zresetuj hasło.` |
+| 422 | Zły e-mail albo hasło niespełniające wymagań |
+
+#### `POST /api/auth/verify-email`
+
+```json
+{ "email": "jan@example.com", "code": "123456" }
+```
+
+| Status | Odpowiedź |
+|---|---|
+| 200 | `{"message": "Adres e-mail potwierdzony poprawnie"}` |
+| 400 | `Kod nieprawidłowy, wygasł lub został wykorzystany` |
+
+#### `POST /api/auth/register/new-otp`
+
+Wysyła nowy kod weryfikacyjny i unieważnia poprzedni.
+
+```json
+{ "email": "jan@example.com" }
+```
+
+Zawsze zwraca **200** `{"message": "Jeśli konto istnieje, wysłaliśmy nowy kod"}`, niezależnie od tego, czy konto istnieje. Mail nie jest wysyłany, gdy konto jest już zweryfikowane albo przekroczono [limit](#limity).
+
+### Logowanie
+
+#### `POST /api/auth/login`
+
+```json
+{
+  "email": "jan@example.com",
+  "password": "MocneHaslo123",
+  "device_name": "Galaxy S22",
+  "device_type": "android"
+}
+```
+
+Pola `device_name` i `device_type` są opcjonalne i służą tylko do opisu na liście urządzeń (np. `android`, `ios`, `mac`, `windows`).
+
+| Status | Odpowiedź |
+|---|---|
+| 200 | [Para tokenów](#przepływ-tokenów) |
+| 401 | `Niepoprawny login lub hasło`: złe dane, konto nie istnieje albo konto loguje się tylko przez Google |
+| 403 | `Wymagana weryfikacja emaila` |
+| 403 | `Twoje konto zostało zbanowane` |
+| 429 | `Zbyt wiele prób logowania. Spróbuj ponownie później.`, z nagłówkiem `Retry-After` (w sekundach) |
+
+Komunikaty 403 pojawiają się tylko przy poprawnym haśle.
+
+#### `POST /api/auth/google`
+
+```json
+{ "id_token": "<ID token z Google Sign-In>", "device_name": "iPhone 15", "device_type": "ios" }
+```
+
+Pierwsze logowanie zakłada konto automatycznie, a e-mail od razu jest oznaczony jako zweryfikowany.
+
+| Status | Odpowiedź |
+|---|---|
+| 200 | [Para tokenów](#przepływ-tokenów) |
+| 401 | `Nieprawidłowy token Google` |
+| 403 | `Twoje konto zostało zbanowane` |
+| 409 | `Konto z tym adresem email już istnieje. Zaloguj się dotychczasową metodą.` (konto z hasłem i zweryfikowanym mailem) |
+
+### Sesja i wylogowanie
+
+#### Odświeżenie tokenu
+
+`POST /api/auth/session_token`, z nagłówkiem `refresh-token: <refresh_token>` i bez body.
+
+| Status | Odpowiedź |
+|---|---|
+| 200 | Nowa [para tokenów](#przepływ-tokenów) |
+| 401 | `Sesja wygasła` |
+
+#### `DELETE /api/auth/logout` 🔒
+
+Wylogowuje bieżące urządzenie. Zwraca `{"message": "Wylogowano"}`.
+
+#### `DELETE /api/auth/logout/device` 🔒
+
+Wylogowuje inne własne urządzenie. Id sesji (pole `id` z `GET /api/user/devices`) podaje się w nagłówku `session-id`.
+
+| Status | Odpowiedź |
+|---|---|
+| 200 | `{"message": "Urządzenie wylogowane"}` |
+| 404 | `Nie znaleziono aktywnej sesji`: sesja nie istnieje, jest już wylogowana albo należy do kogoś innego |
+
+### Reset hasła
+
+#### `POST /api/auth/reset-password`
+
+```json
+{ "email": "jan@example.com" }
+```
+
+Wysyła kod do zmiany hasła. Zawsze zwraca **200** `{"message": "Jeśli konto istnieje, wysłaliśmy nowy kod"}`.
+
+#### `POST /api/auth/reset-password/verify`
+
+```json
+{ "email": "jan@example.com", "code": "123456", "new_password": "NoweHaslo456" }
+```
+
+| Status | Odpowiedź |
+|---|---|
+| 200 | `{"message": "Hasło zostało zmienione. Zaloguj się ponownie."}` |
+| 400 | `Kod nieprawidłowy, wygasł lub został wykorzystany` |
+| 422 | Hasło niespełniające wymagań |
+
+Po zmianie hasła **wszystkie sesje użytkownika są wylogowane**, a adres e-mail zostaje oznaczony jako zweryfikowany. Reset pozwala też ustawić hasło na koncie założonym przez Google.
+
+### Użytkownik
+
+Wszystkie endpointy w tej sekcji wymagają zalogowania (🔒).
+
+#### `GET /api/user/me` 🔒
+
+```json
+{ "id": "6f1c…", "email": "jan@example.com" }
+```
+
+#### `GET /api/user/devices` 🔒
+
+Lista sesji użytkownika, od ostatnio używanej:
+
+```json
+[
+  {
+    "device_type": "android",
+    "device_name": "Galaxy S22",
+    "id": "a3b9…",
+    "is_this_device": true,
+    "is_logged_out": false,
+    "last_used_at": "2026-12-19T17:42:10.123000"
+  }
+]
+```
+
+`is_logged_out` jest `true` dla sesji wylogowanych albo wygasłych. Takie sesje znikają z listy po 30 dniach.
+
+#### `GET /api/user/{user_id}` 🔒
+
+Publiczny profil innego użytkownika, bez adresu e-mail:
+
+```json
+{ "id": "6f1c…", "created_at": "2026-11-02T09:15:00.000000" }
+```
+
+Gdy użytkownik nie istnieje albo jest zbanowany, zwraca 404 `Nie znaleziono użytkownika`.
+
+### Limity
+
+| Co | Limit | Skutek przekroczenia |
+|---|---|---|
+| Próby logowania z jednego IP | 30 na minutę | 429 |
+| Nieudane logowania na ten sam e-mail z tego samego IP | 5 na 15 minut | 429 (nawet przy dobrym haśle) |
+| Wysyłka kodu OTP | 1 na 60 sekund i 5 na godzinę (na konto i cel) | Mail nie zostaje wysłany, odpowiedź bez zmian |
+| Próby wpisania kodu OTP | 5 na kod | Kod przestaje działać, trzeba poprosić o nowy |
+| Ważność kodu OTP | 10 minut | |
+| Ważność access tokenu | 15 minut | 401 `Token wygasł` |
+| Ważność sesji (refresh tokenu) | 30 dni od ostatniego odświeżenia | 401 `Sesja wygasła` |
+
+Limity logowania są liczone w pamięci procesu, więc zerują się po restarcie serwera. Przy kilku workerach każdy liczy osobno.
+
+## Baza danych
+
+Schemat jest w [`schema.sql`](schema.sql). Wszystkie identyfikatory to UUID, a wszystkie daty zapisywane są w UTC.
+
+| Tabela | Zawartość |
+|---|---|
+| `users` | Konta: e-mail, hash hasła (`NULL` dla kont tylko przez Google), data weryfikacji, flaga aktywności (ban) |
+| `oauth_accounts` | Powiązania kont z dostawcami logowania (Google) |
+| `otp_codes` | Hashe kodów OTP z celem (`register`, `reset_password`), licznikiem prób i datą ważności |
+| `sessions` | Sesje urządzeń: hash bieżącego i poprzedniego refresh tokenu, opis urządzenia, IP, daty |
+
+Schemat w Dockerze importuje się tylko przy pierwszym utworzeniu wolumenu. Zmiany w `schema.sql` trzeba wprowadzić ręcznie albo odtworzyć wolumen poleceniem `docker compose -f db-docker/docker-compose.yml down -v`, które **kasuje dane**.
