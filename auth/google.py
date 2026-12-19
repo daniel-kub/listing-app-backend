@@ -6,7 +6,7 @@ from fastapi import HTTPException # pyright: ignore[reportMissingImports]
 from pydantic import BaseModel # type: ignore
 from google.oauth2 import id_token # type: ignore
 from google.auth.transport import requests # type: ignore
-from mysql.connector.errors import IntegrityError
+from mysql.connector.errors import IntegrityError # type: ignore
 
 import db
 from auth.session import create_session

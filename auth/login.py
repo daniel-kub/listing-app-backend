@@ -4,9 +4,9 @@ import hmac
 import secrets
 from uuid import uuid4
 
-import bcrypt
-from fastapi import BackgroundTasks, HTTPException, status  
-from pydantic import BaseModel 
+import bcrypt # type: ignore
+from fastapi import BackgroundTasks, HTTPException, status  # type: ignore
+from pydantic import BaseModel # type: ignore
 import db
 from auth.session import create_session
 import os
