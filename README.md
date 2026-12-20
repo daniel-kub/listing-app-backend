@@ -98,8 +98,8 @@ Skopiuj `.env.example` do `.env` i uzupełnij wartości. Brak którejkolwiek zmi
 | `GORKA_CLIENT_ID`, `GORKA_CLIENT_SECRET` | Dane klienta OIDC w GorkaAPI (sekret tylko w `.env`) |
 | `GORKA_REDIRECT_URI` | Adres callbacku zarejestrowany w GorkaAPI, np. `http://localhost:8000/api/auth/gorkaapi/callback` |
 | `GORKA_APP_REDIRECTS` | Dozwolone deep linki aplikacji, rozdzielone przecinkami, np. `listingapp://auth` |
-| `EMAIL_WITH_AUTO_VERIFY` | (opcjonalnie) Domena, np. szkolna: konta z mailem `@domena` są weryfikowane od razu po założeniu profilu |
-| `OAUTH_PROVIDER` | (opcjonalnie) Dostawca, którego przypięte konto daje automatyczną weryfikację po założeniu profilu (`gorkaapi`) |
+| `EMAIL_WITH_AUTO_VERIFY` | Domena, np. szkolna: konta z mailem `@domena` są weryfikowane od razu po założeniu profilu |
+| `OAUTH_PROVIDER` | Dostawca, którego przypięte konto daje automatyczną weryfikację po założeniu profilu (`gorkaapi`) |
 
 Sekrety można wygenerować poleceniem:
 
@@ -390,7 +390,7 @@ Lista klas do wyboru przy zakładaniu profilu: `[{"id": 1, "name": "1A"}, …]`.
 
 | Status | Odpowiedź |
 |---|---|
-| 201 | Dane profilu |
+| 201 | Dane profilu z polem `state` (`verified` albo `unverified`) |
 | 409 | `PROFILE_EXISTS`: profil już założony |
 | 409 | `USERNAME_TAKEN`: nazwa zajęta |
 | 422 | `CLASS_NOT_FOUND` albo błędne dane |

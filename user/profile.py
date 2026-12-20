@@ -4,7 +4,7 @@ from fastapi import HTTPException, status  # type: ignore
 from mysql.connector.errors import IntegrityError  # type: ignore
 from pydantic import BaseModel, Field, StringConstraints  # type: ignore
 
-import os
+import config
 import db
 
 # Nick: litery, cyfry, "_", "." i "-"; unikalność sprawdza baza (collation
@@ -37,10 +37,11 @@ def list_classes():
 
 
 def create_profile(user_id: str, data: CreateProfileData):
-    """Zakłada profil i przestawia konto z `uncreated_account` na `unverified`.
+    """Zakłada profil i przestawia konto z `uncreated_account` na `unverified` albo `verified`.
 
-    `unverified` = tożsamość (imię, nazwisko, klasa) czeka na potwierdzenie,
-    więc po tym kroku get_current_user nadal zwraca 403 ACCOUNT_NOT_VERIFIED.
+    `verified` od razu, gdy mail jest w domenie `EMAIL_WITH_AUTO_VERIFY` albo do konta
+    przypięto już `OAUTH_PROVIDER` (GorkaAPI). W przeciwnym razie `unverified`:
+    tożsamość czeka na potwierdzenie i get_current_user nadal zwraca 403 ACCOUNT_NOT_VERIFIED.
     """
     try:
         with db.cursor(transaction=True) as cursor:
@@ -63,18 +64,20 @@ def create_profile(user_id: str, data: CreateProfileData):
                 (user_id, data.username, data.first_name, data.last_name, data.class_id),
             )
 
-            cursor.execute("SELECT 1 FROM users WHERE id = %s AND email LIKE %s",(user_id, f"%@{os.environ.get('EMAIL_WITH_AUTO_VERIFY')}"))
-            if not cursor.fetchone():
-                cursor.execute("SELECT 1 From oauth_accounts WHERE user_id = %s and provider = %s", (user_id, os.environ.get('OAUTH_PROVIDER')))
-                if not cursor.fetchone():
-                    print("EMAIL_WITH_AUTO_VERIFY matched and no oauth_account found, skipping auto-verify")
-                    cursor.execute("UPDATE users SET state = 'unverified' WHERE id = %s", (user_id,))
-                else:
-                    print("EMAIL_WITH_AUTO_VERIFY not found, but oauth_account found, using auto-verify")
-                    cursor.execute("UPDATE users SET state = 'verified' WHERE id = %s", (user_id,))
-            else:
-                print("EMAIL_WITH_AUTO_VERIFY matched, auto-verifying user")
-                cursor.execute("UPDATE users SET state = 'verified' WHERE id = %s", (user_id,))
+            cursor.execute(
+                "SELECT 1 FROM users WHERE id = %s AND email LIKE %s",
+                (user_id, f"%@{config.EMAIL_WITH_AUTO_VERIFY}"),
+            )
+            auto_verify = cursor.fetchone() is not None
+            if not auto_verify:
+                cursor.execute(
+                    "SELECT 1 FROM oauth_accounts WHERE user_id = %s AND provider = %s",
+                    (user_id, config.OAUTH_PROVIDER),
+                )
+                auto_verify = cursor.fetchone() is not None
+
+            state = "verified" if auto_verify else "unverified"
+            cursor.execute("UPDATE users SET state = %s WHERE id = %s", (state, user_id))
     except IntegrityError as exc:
         if exc.errno != 1062:
             raise
@@ -86,5 +89,5 @@ def create_profile(user_id: str, data: CreateProfileData):
         "first_name": data.first_name,
         "last_name": data.last_name,
         "class_id": data.class_id,
-        "state": "unverified",
+        "state": state,
     }
