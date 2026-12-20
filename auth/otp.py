@@ -40,7 +40,7 @@ def hash_otp(user_id: str, purpose: str, code: str) -> str:
 def _lock_user(cursor, email: str):
     """Wymaga kursora z dictionary=True."""
     cursor.execute(
-        "SELECT id, email_verified_at, is_active FROM users WHERE email = %s FOR UPDATE",
+        "SELECT id, email_verified_at, is_banned FROM users WHERE email = %s FOR UPDATE",
         (email,),
     )
     return cursor.fetchone()
@@ -93,16 +93,16 @@ def send_otp(email: str, purpose: str, background_task: BackgroundTasks):
     otp_code = None
     with db.cursor(transaction=True, dictionary=True) as cursor:
         user = _lock_user(cursor, email)
-        if user is not None and user["is_active"]:
+        if user is not None and not user["is_banned"]:
             already_verified = user["email_verified_at"] is not None
             if not (purpose == PURPOSE_REGISTER and already_verified):
                 otp_code = store_otp(cursor, user["id"], purpose)
 
     if otp_code is not None:
         if purpose == PURPOSE_RESET_PASSWORD:
-            background_task.add_task(reset_password_email, email, otp_code)
+            background_task.add_task(reset_password_email, email, otp_code, OTP_TTL_MINUTES)
         elif purpose == PURPOSE_REGISTER:
-            background_task.add_task(register_email, email, otp_code)
+            background_task.add_task(register_email, email, otp_code, OTP_TTL_MINUTES)
 
     return _GENERIC_SENT
 
@@ -145,8 +145,8 @@ def verify_email_otp(email: str, code: str):
         user_id = _consume_otp(cursor, email, PURPOSE_REGISTER, code)
         if user_id is not None:
             cursor.execute(
-                "UPDATE users SET email_verified_at = COALESCE(email_verified_at, UTC_TIMESTAMP(3)) "
-                "WHERE id = %s",
+                "UPDATE users SET is_active = 1, "
+                "email_verified_at = COALESCE(email_verified_at, UTC_TIMESTAMP(3)) WHERE id = %s",
                 (user_id,),
             )
 
@@ -164,7 +164,7 @@ def verify_change_password_otp(email: str, code: str, new_password: str):
         if user_id is not None:
             # Kod z maila potwierdza też własność adresu.
             cursor.execute(
-                "UPDATE users SET password_hash = %s, "
+                "UPDATE users SET password_hash = %s, is_active = 1, "
                 "email_verified_at = COALESCE(email_verified_at, UTC_TIMESTAMP(3)) WHERE id = %s",
                 (password_hash, user_id),
             )

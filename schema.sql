@@ -4,7 +4,12 @@ CREATE TABLE users (
     email              VARCHAR(255) NOT NULL,       -- kolacja *_ci = bez rozróżniania wielkości liter
     password_hash      VARCHAR(255) NULL,           -- NULL = konto tylko przez OAuth
     email_verified_at  DATETIME(3)  NULL,           -- NULL = niezweryfikowany
-    is_active          TINYINT(1)   NOT NULL DEFAULT 1,
+    is_active          TINYINT(1)   NOT NULL DEFAULT 0, -- 0 = niezweryfikowany email, 1 = aktywny
+    is_banned          TINYINT(1)   NOT NULL DEFAULT 0, -- 1 = konto zbanowane
+    -- stan konta: uncreated_account = rejestracja rozpoczęta, unverified = niepotwierdzona tozszamość,
+    -- verified = zwykły zweryfikowany użytkownik, admin = administrator
+    state              ENUM('uncreated_account', 'unverified', 'verified', 'admin')
+                                    NOT NULL DEFAULT 'uncreated_account',
     created_at         DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     updated_at         DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
     PRIMARY KEY (id),
@@ -58,4 +63,97 @@ CREATE TABLE sessions (
     KEY idx_sessions_user_active (user_id, revoked_at),   -- MySQL nie ma indeksów częściowych
     KEY idx_sessions_cleanup (expires_at),
     CONSTRAINT fk_sessions_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ---------------------------------------------------------------------------
+-- Profil i klasy
+-- ---------------------------------------------------------------------------
+CREATE TABLE classes (
+    id    SMALLINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    name  VARCHAR(100)      NOT NULL,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_classes_name (name)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE profiles (
+    id          CHAR(36)          NOT NULL,         -- = users.id (relacja 1:1)
+    username    VARCHAR(50)       NOT NULL,         -- publiczna nazwa użytkownika
+    first_name  VARCHAR(100)      NOT NULL,         -- prawdziwe imię
+    last_name   VARCHAR(100)      NOT NULL,         -- prawdziwe nazwisko
+    class_id    SMALLINT UNSIGNED NULL,
+    created_at  DATETIME(3)       NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at  DATETIME(3)       NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_profiles_username (username),
+    KEY idx_profiles_class (class_id),
+    CONSTRAINT fk_profiles_user  FOREIGN KEY (id)       REFERENCES users(id)   ON DELETE CASCADE,
+    CONSTRAINT fk_profiles_class FOREIGN KEY (class_id) REFERENCES classes(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ---------------------------------------------------------------------------
+-- Kategorie (drzewo przez parent_id)
+-- ---------------------------------------------------------------------------
+CREATE TABLE categories (
+    id         INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    name       VARCHAR(100) NOT NULL,
+    parent_id  INT UNSIGNED NULL,                   -- NULL = kategoria główna
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_categories_parent_name (parent_id, name),
+    CONSTRAINT fk_categories_parent FOREIGN KEY (parent_id) REFERENCES categories(id) ON DELETE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ---------------------------------------------------------------------------
+-- Ogłoszenia i zdjęcia
+-- ---------------------------------------------------------------------------
+CREATE TABLE listings (
+    id           CHAR(36)      NOT NULL DEFAULT (UUID()),
+    user_id      CHAR(36)      NOT NULL,            -- autor ogłoszenia
+    name         VARCHAR(200)  NOT NULL,
+    price        DECIMAL(12,2) NOT NULL,            -- DECIMAL, nie FLOAT (brak błędów zaokrągleń)
+    category_id  INT UNSIGNED  NOT NULL,
+    description  TEXT          NULL,
+    created_at   DATETIME(3)   NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at   DATETIME(3)   NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (id),
+    KEY idx_listings_user (user_id),
+    KEY idx_listings_category (category_id),
+    CONSTRAINT chk_listings_price CHECK (price >= 0),
+    CONSTRAINT fk_listings_user     FOREIGN KEY (user_id)     REFERENCES users(id)      ON DELETE CASCADE,
+    CONSTRAINT fk_listings_category FOREIGN KEY (category_id) REFERENCES categories(id) ON DELETE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE listing_images (
+    id          CHAR(36)          NOT NULL DEFAULT (UUID()),
+    listing_id  CHAR(36)          NOT NULL,
+    file_name   VARCHAR(255)      NOT NULL,         -- nazwa pliku w storage, nie cały plik
+    position    SMALLINT UNSIGNED NOT NULL DEFAULT 0, -- kolejność wyświetlania (0 = główne)
+    created_at  DATETIME(3)       NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_listing_images_file (file_name),
+    KEY idx_listing_images_listing (listing_id, position),
+    CONSTRAINT fk_listing_images_listing FOREIGN KEY (listing_id) REFERENCES listings(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ---------------------------------------------------------------------------
+-- Filtry (n:n z ogłoszeniami)
+-- filters.definition opisuje filtr, np. {"type": "select", "options": ["nowy", "używany"]}
+--                                     albo {"type": "range", "unit": "km", "min": 0}
+-- listing_filters.value to wartość filtra dla danego ogłoszenia, np. "nowy" albo 125000
+-- ---------------------------------------------------------------------------
+CREATE TABLE filters (
+    id          INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    name        VARCHAR(100) NOT NULL,
+    definition  JSON         NOT NULL,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_filters_name (name)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE listing_filters (
+    listing_id  CHAR(36)     NOT NULL,
+    filter_id   INT UNSIGNED NOT NULL,
+    value       JSON         NOT NULL,
+    PRIMARY KEY (listing_id, filter_id),
+    KEY idx_listing_filters_filter (filter_id),
+    CONSTRAINT fk_listing_filters_listing FOREIGN KEY (listing_id) REFERENCES listings(id) ON DELETE CASCADE,
+    CONSTRAINT fk_listing_filters_filter  FOREIGN KEY (filter_id)  REFERENCES filters(id)  ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

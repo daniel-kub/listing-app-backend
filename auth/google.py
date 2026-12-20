@@ -47,17 +47,18 @@ def _get_or_create_google_user(google_id: str, email: str) -> str:
     try:
         with db.cursor(transaction=True) as cursor:
             cursor.execute(
-                "SELECT id, email_verified_at, is_active FROM users WHERE email = %s FOR UPDATE",
+                "SELECT id, email_verified_at, is_banned FROM users WHERE email = %s FOR UPDATE",
                 (email,),
             )
             existing = cursor.fetchone()
 
-            if existing is not None and not existing[2]:
+            if existing is not None and existing[2]:
                 raise HTTPException(status_code=403, detail="Twoje konto zostało zbanowane")
             if existing is None:
                 user_id = str(uuid.uuid4())
                 cursor.execute(
-                    "INSERT INTO users (id, email, email_verified_at) VALUES (%s, %s, UTC_TIMESTAMP(3))",
+                    "INSERT INTO users (id, email, email_verified_at, is_active) "
+                    "VALUES (%s, %s, UTC_TIMESTAMP(3), 1)",
                     (user_id, email),
                 )
             elif existing[1] is None:
@@ -67,8 +68,8 @@ def _get_or_create_google_user(google_id: str, email: str) -> str:
                 # a hasło ustawione przez nieznaną osobę jest kasowane.
                 user_id = existing[0]
                 cursor.execute(
-                    "UPDATE users SET password_hash = NULL, email_verified_at = UTC_TIMESTAMP(3) "
-                    "WHERE id = %s",
+                    "UPDATE users SET password_hash = NULL, email_verified_at = UTC_TIMESTAMP(3), "
+                    "is_active = 1 WHERE id = %s",
                     (user_id,),
                 )
                 cursor.execute(
@@ -99,7 +100,7 @@ def _get_or_create_google_user(google_id: str, email: str) -> str:
 
 def _find_google_user(cursor, google_id: str) -> str | None:
     cursor.execute(
-        "SELECT u.id, u.is_active FROM oauth_accounts AS o "
+        "SELECT u.id, u.is_banned FROM oauth_accounts AS o "
         "JOIN users AS u ON u.id = o.user_id "
         "WHERE o.provider = %s AND o.provider_user_id = %s",
         ("google", google_id),
@@ -107,7 +108,7 @@ def _find_google_user(cursor, google_id: str) -> str | None:
     user = cursor.fetchone()
     if user is None:
         return None
-    user_id, is_active = user
-    if not is_active:
+    user_id, is_banned = user
+    if is_banned:
         raise HTTPException(status_code=403, detail="Twoje konto zostało zbanowane")
     return user_id

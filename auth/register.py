@@ -5,7 +5,7 @@ from mysql.connector.errors import IntegrityError  # type: ignore
 from pydantic import BaseModel, EmailStr  # type: ignore
 
 import db
-from auth.otp import PURPOSE_REGISTER, store_otp
+from auth.otp import OTP_TTL_MINUTES, PURPOSE_REGISTER, store_otp
 from auth.passwords import NewPassword, hash_password
 from message.email import register_email
 
@@ -51,5 +51,5 @@ def register(email: str, password: str, background_task: BackgroundTasks):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=detail) from exc
 
     if otp_code is not None:
-        background_task.add_task(register_email, email, otp_code)
+        background_task.add_task(register_email, email, otp_code, OTP_TTL_MINUTES)
     return {"register": "Zarejestrowano poprawnie, czekaj na email"}

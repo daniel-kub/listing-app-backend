@@ -82,7 +82,7 @@ def refresh(refresh_token: str):
         cursor.execute(
             "SELECT s.id, s.user_id FROM sessions AS s JOIN users AS u ON u.id = s.user_id "
             "WHERE s.token_hash = %s AND s.revoked_at IS NULL AND s.expires_at > %s "
-            "AND u.is_active = 1 FOR UPDATE",
+            "AND u.is_active = 1 AND u.is_banned = 0 FOR UPDATE",
             (token_hash, now),
         )
         row = cursor.fetchone()
@@ -144,11 +144,27 @@ def revoke_all_sessions(cursor, user_id: str):
 bearer = HTTPBearer()
 
 
-def get_current_user(creds=Depends(bearer)):
+# Stany konta (users.state), które mają dostęp do aplikacji.
+ALLOWED_STATES = ("verified", "admin")
+
+# `code` jest stałe i przeznaczone dla frontendu, `message` dla użytkownika.
+_STATE_ERRORS = {
+    "uncreated_account": {
+        "code": "ACCOUNT_NOT_CREATED",
+        "message": "Konto nie zostało jeszcze założone. Uzupełnij profil.",
+    },
+    "unverified": {
+        "code": "ACCOUNT_NOT_VERIFIED",
+        "message": "Konto nie zostało jeszcze zweryfikowane.",
+    },
+}
+
+
+def _authenticate(creds) -> tuple[dict, str]:
     """Weryfikuje JWT oraz to, czy sesja jest aktywna, a konto niezbanowane.
 
     Dzięki sprawdzeniu w bazie wylogowanie i ban działają od razu,
-    a nie dopiero po wygaśnięciu access tokenu.
+    a nie dopiero po wygaśnięciu access tokenu. Zwraca (użytkownik, stan konta).
     """
     try:
         payload = jwt.decode(creds.credentials, config.JWT_SECRET, algorithms=["HS256"])
@@ -159,12 +175,33 @@ def get_current_user(creds=Depends(bearer)):
 
     with db.cursor() as cursor:
         cursor.execute(
-            "SELECT 1 FROM sessions AS s JOIN users AS u ON u.id = s.user_id "
+            "SELECT u.state FROM sessions AS s JOIN users AS u ON u.id = s.user_id "
             "WHERE s.id = %s AND s.user_id = %s AND s.revoked_at IS NULL "
-            "AND s.expires_at > UTC_TIMESTAMP(3) AND u.is_active = 1",
+            "AND s.expires_at > UTC_TIMESTAMP(3) AND u.is_active = 1 AND u.is_banned = 0",
             (payload["sid"], payload["sub"]),
         )
-        if cursor.fetchone() is None:
-            raise _expired()
+        row = cursor.fetchone()
+    if row is None:
+        raise _expired()
 
-    return {"user_id": payload["sub"], "session_id": payload["sid"]}
+    return {"user_id": payload["sub"], "session_id": payload["sid"]}, row[0]
+
+
+def get_current_session(creds=Depends(bearer)):
+    """Zalogowany użytkownik w dowolnym stanie konta (np. do wylogowania)."""
+    user, _state = _authenticate(creds)
+    return user
+
+
+def get_current_user(creds=Depends(bearer)):
+    """Zalogowany użytkownik z kontem w stanie verified albo admin.
+
+    W pozostałych stanach 403 z {"detail": {"code": ..., "message": ...}}.
+    """
+    user, state = _authenticate(creds)
+    if state not in ALLOWED_STATES:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=_STATE_ERRORS.get(state, _STATE_ERRORS["unverified"]),
+        )
+    return user

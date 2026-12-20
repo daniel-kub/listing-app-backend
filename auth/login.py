@@ -37,12 +37,12 @@ def login(data: LoginData, user_agent: str | None, ip: str | None):
 
     with db.cursor() as cursor:
         cursor.execute(
-            "SELECT id, password_hash, email_verified_at, is_active FROM users WHERE email = %s",
+            "SELECT id, password_hash, is_active, is_banned FROM users WHERE email = %s",
             (data.email,),
         )
         row = cursor.fetchone()
 
-    user_id, password_hash, verified_at, is_active = row if row else (None, None, None, None)
+    user_id, password_hash, is_active, is_banned = row if row else (None, None, None, None)
 
     # Hasło sprawdzamy przed czymkolwiek innym: bez poprawnego hasła odpowiedź
     # nie może zdradzać, czy konto istnieje, jest zbanowane albo działa przez Google.
@@ -55,9 +55,10 @@ def login(data: LoginData, user_agent: str | None, ip: str | None):
         )
     _failure_limiter.reset(failure_key)
 
-    if not is_active:
+    if is_banned:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Twoje konto zostało zbanowane")
-    if verified_at is None:
+    # is_active = 1 dopiero po potwierdzeniu adresu e-mail.
+    if not is_active:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Wymagana weryfikacja emaila")
 
     return create_session(

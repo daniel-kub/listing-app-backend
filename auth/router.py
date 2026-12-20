@@ -13,7 +13,7 @@ from auth.otp import (
     verify_email_otp,
 )
 from auth.register import EmailData, RegisterData, VerifyEmailData, register
-from auth.session import get_current_user, refresh, revoke_session
+from auth.session import get_current_session, refresh, revoke_session
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -58,14 +58,15 @@ def new_session_token_endpoint(refresh_token: Annotated[str, Header()]):
     return refresh(refresh_token)
 
 
+# get_current_session: wylogować musi się dać niezależnie od stanu konta.
 @router.delete("/logout")
-def logout_endpoint(user=Depends(get_current_user)):
+def logout_endpoint(user=Depends(get_current_session)):
     revoke_session(user["user_id"], user["session_id"])
     return {"message": "Wylogowano"}
 
 
 @router.delete("/logout/device")
-def logout_device_endpoint(session_id: Annotated[str, Header()], user=Depends(get_current_user)):
+def logout_device_endpoint(session_id: Annotated[str, Header()], user=Depends(get_current_session)):
     # revoke_session sprawdza user_id, więc nie da się wylogować cudzej sesji.
     if not revoke_session(user["user_id"], session_id):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Nie znaleziono aktywnej sesji")

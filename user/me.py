@@ -34,7 +34,7 @@ def public_profile(user_id: str):
     """Dane widoczne dla innych użytkowników: bez maila, sesji i flag konta."""
     with db.cursor(dictionary=True) as cursor:
         cursor.execute(
-            "SELECT id, created_at FROM users WHERE id = %s AND is_active = 1",
+            "SELECT id, created_at FROM users WHERE id = %s AND is_active = 1 AND is_banned = 0",
             (user_id,),
         )
         return cursor.fetchone()

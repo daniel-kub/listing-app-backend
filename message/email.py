@@ -1,34 +1,111 @@
+import html
 import smtplib
 import ssl
 from email.message import EmailMessage
+from email.utils import formataddr, formatdate, make_msgid
 
 import config
 
+APP_NAME = "Listing App"  # nazwa w nagłówku maila i jako nadawca
 
-def register_email(to: str, code: str):
-    _send(
+# Kolory i czcionki inline: klienci poczty (Gmail, Outlook) wycinają <style> i zewnętrzny CSS.
+_FONT = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif"
+_ACCENT = "#4f46e5"
+_TEXT = "#1f2937"
+_MUTED = "#6b7280"
+
+
+def register_email(to: str, code: str, ttl_minutes: int):
+    _send_code_email(
         to,
-        "Rejestracja konta",
-        "Dziękujemy za rejestrację!\n"
-        f"Twój kod aktywacyjny: {code}",
+        subject=f"Twój kod aktywacyjny: {code}",
+        title="Potwierdź swój adres e-mail",
+        intro=f"Dziękujemy za rejestrację w {APP_NAME}! Wpisz poniższy kod w aplikacji, "
+              "aby aktywować konto.",
+        code=code,
+        ttl_minutes=ttl_minutes,
+        footer="Jeśli to nie Ty zakładałeś(-aś) konto, po prostu zignoruj tę wiadomość.",
     )
 
 
-def reset_password_email(to: str, code: str):
-    _send(
+def reset_password_email(to: str, code: str, ttl_minutes: int):
+    _send_code_email(
         to,
-        "Reset hasła",
-        "Otrzymałeś/aś prośbę o zresetowanie hasła.\n"
-        f"Twój kod do zresetowania hasła: {code}",
+        subject=f"Kod do resetu hasła: {code}",
+        title="Reset hasła",
+        intro="Otrzymaliśmy prośbę o zresetowanie hasła do konta powiązanego z tym adresem. "
+              "Wpisz poniższy kod w aplikacji, aby ustawić nowe hasło.",
+        code=code,
+        ttl_minutes=ttl_minutes,
+        footer="Jeśli to nie Ty prosiłeś(-aś) o reset, zignoruj tę wiadomość — "
+               "Twoje hasło pozostanie bez zmian. Nikomu nie przekazuj tego kodu.",
     )
 
 
-def _send(to: str, subject: str, body: str):
+def _send_code_email(to: str, *, subject: str, title: str, intro: str, code: str,
+                     ttl_minutes: int, footer: str):
+    validity = f"Kod jest ważny przez {ttl_minutes} minut."
+    text = f"{title}\n\n{intro}\n\nTwój kod: {code}\n{validity}\n\n{footer}\n\n— Zespół {APP_NAME}\n"
+    _send(to, subject, text, _render_code_html(title, intro, code, validity, footer))
+
+
+def _render_code_html(title: str, intro: str, code: str, validity: str, footer: str) -> str:
+    e = html.escape
+    return f"""<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>{e(title)}</title>
+</head>
+<body style="margin:0;padding:0;background:#f3f4f6;">
+<!-- tekst podglądu na liście wiadomości -->
+<div style="display:none;max-height:0;overflow:hidden;opacity:0;">{e(title)} — kod: {e(code)}</div>
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:#f3f4f6;">
+  <tr><td align="center" style="padding:32px 16px;">
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0"
+           style="max-width:480px;background:#ffffff;border-radius:12px;overflow:hidden;
+                  box-shadow:0 1px 3px rgba(0,0,0,0.08);">
+      <tr><td style="background:{_ACCENT};padding:20px 32px;font-family:{_FONT};
+                     font-size:18px;font-weight:700;color:#ffffff;letter-spacing:0.3px;">
+        {e(APP_NAME)}
+      </td></tr>
+      <tr><td style="padding:32px 32px 8px;font-family:{_FONT};color:{_TEXT};">
+        <h1 style="margin:0 0 16px;font-size:22px;line-height:1.3;font-weight:700;">{e(title)}</h1>
+        <p style="margin:0;font-size:15px;line-height:1.6;color:{_TEXT};">{e(intro)}</p>
+      </td></tr>
+      <tr><td align="center" style="padding:24px 32px;">
+        <div style="display:inline-block;padding:16px 20px 16px 28px;background:#eef2ff;border:1px solid #c7d2fe;
+                    border-radius:10px;font-family:'SFMono-Regular',Menlo,Consolas,monospace;
+                    font-size:32px;font-weight:700;letter-spacing:8px;color:{_ACCENT};">{e(code)}</div>
+        <p style="margin:12px 0 0;font-family:{_FONT};font-size:13px;color:{_MUTED};">{e(validity)}</p>
+      </td></tr>
+      <tr><td style="padding:8px 32px 32px;font-family:{_FONT};">
+        <p style="margin:0;padding-top:20px;border-top:1px solid #e5e7eb;font-size:13px;
+                  line-height:1.6;color:{_MUTED};">{e(footer)}</p>
+      </td></tr>
+    </table>
+    <p style="margin:16px 0 0;font-family:{_FONT};font-size:12px;color:#9ca3af;">
+      Wiadomość wygenerowana automatycznie — prosimy na nią nie odpowiadać.
+    </p>
+  </td></tr>
+</table>
+</body>
+</html>
+"""
+
+
+def _send(to: str, subject: str, text: str, html_body: str):
     mail = EmailMessage()
-    mail["From"] = config.EMAIL_NAME
+    mail["From"] = formataddr((APP_NAME, config.EMAIL_NAME))
     mail["To"] = to
     mail["Subject"] = subject
-    mail.set_content(body)
+    mail["Date"] = formatdate(localtime=False)
+    mail["Message-ID"] = make_msgid(domain=config.EMAIL_NAME.rpartition("@")[2] or None)
+    # Wersja tekstowa dla klientów bez HTML (i lepsza ocena przez filtry antyspamowe).
+    mail.set_content(text)
+    mail.add_alternative(html_body, subtype="html")
 
     server, port = config.EMAIL_SMTP, config.EMAIL_PORT
     context = ssl.create_default_context()
