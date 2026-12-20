@@ -27,6 +27,27 @@ CREATE TABLE oauth_accounts (
     KEY idx_oauth_user (user_id),
     CONSTRAINT fk_oauth_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+-- Logowanie przez OAuth z aplikacji mobilnej (auth/gorkaapi.py): `state` i weryfikator PKCE
+-- dla providera, a po callbacku jednorazowy kod, który aplikacja wymienia na sesję.
+CREATE TABLE oauth_login_requests (
+    id                  CHAR(36)     NOT NULL DEFAULT (UUID()),
+    provider            VARCHAR(50)  NOT NULL,        -- 'gorkaapi'
+    state_hash          CHAR(64)     NOT NULL,        -- SHA-256 (hex) parametru state
+    code_verifier       VARCHAR(128) NOT NULL,        -- PKCE wobec providera, tylko na serwerze
+    app_redirect        VARCHAR(255) NOT NULL,        -- deep link aplikacji
+    app_code_challenge  CHAR(43)     NOT NULL,        -- PKCE S256 aplikacji wobec nas
+    login_code_hash     CHAR(64)     NULL,            -- SHA-256 jednorazowego kodu dla aplikacji
+    user_id             CHAR(36)     NULL,
+    created_at          DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    expires_at          DATETIME(3)  NOT NULL,
+    callback_at         DATETIME(3)  NULL,            -- state zużyty
+    used_at             DATETIME(3)  NULL,            -- kod logowania zużyty
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_oauth_login_state (state_hash),
+    UNIQUE KEY uq_oauth_login_code (login_code_hash),
+    KEY idx_oauth_login_cleanup (created_at),
+    CONSTRAINT fk_oauth_login_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 CREATE TABLE otp_codes (
     id          CHAR(36)     NOT NULL DEFAULT (UUID()),
     user_id     CHAR(36)     NOT NULL,
@@ -81,6 +102,8 @@ CREATE TABLE profiles (
     first_name  VARCHAR(100)      NOT NULL,         -- prawdziwe imię
     last_name   VARCHAR(100)      NOT NULL,         -- prawdziwe nazwisko
     class_id    SMALLINT UNSIGNED NULL,
+    -- TODO: zdjęcie profilowe (opcjonalne) — zapomniałem o nim wspomnieć przy
+    -- projektowaniu bazy, np. avatar_file_name VARCHAR(255) NULL.
     created_at  DATETIME(3)       NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     updated_at  DATETIME(3)       NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
     PRIMARY KEY (id),
@@ -157,3 +180,11 @@ CREATE TABLE listing_filters (
     CONSTRAINT fk_listing_filters_listing FOREIGN KEY (listing_id) REFERENCES listings(id) ON DELETE CASCADE,
     CONSTRAINT fk_listing_filters_filter  FOREIGN KEY (filter_id)  REFERENCES filters(id)  ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Dane startowe: klasy 1–4 (A, B, C, T) oraz 5T.
+INSERT INTO classes (name) VALUES
+    ('1A'), ('1B'), ('1C'), ('1T'),
+    ('2A'), ('2B'), ('2C'), ('2T'),
+    ('3A'), ('3B'), ('3C'), ('3T'),
+    ('4A'), ('4B'), ('4C'), ('4T'),
+    ('5T');

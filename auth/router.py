@@ -3,6 +3,7 @@ from typing import Annotated
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Request, status  # type: ignore
 
 from auth.google import GoogleLoginRequest, google_login
+from auth.gorkaapi import GorkaTokenRequest, exchange_login_code, handle_callback, start_login
 from auth.login import LoginData, login
 from auth.otp import (
     PURPOSE_REGISTER,
@@ -26,6 +27,28 @@ def login_endpoint(data: LoginData, request: Request):
 @router.post("/google")
 def google_login_endpoint(data: GoogleLoginRequest, request: Request):
     return google_login(data, request.headers.get("user-agent"), request.client.host)
+
+
+# GorkaAPI: /login i /callback otwiera przeglądarka systemowa (nie fetch z aplikacji),
+# /token woła już sama aplikacja. Szczegóły przepływu w auth/gorkaapi.py.
+@router.get("/gorkaapi/login")
+def gorkaapi_login_endpoint(app_redirect: str, code_challenge: str):
+    return start_login(app_redirect, code_challenge)
+
+
+@router.get("/gorkaapi/callback")
+def gorkaapi_callback_endpoint(
+    code: str | None = None,
+    state: str | None = None,
+    error: str | None = None,
+    iss: str | None = None,
+):
+    return handle_callback(code, state, error, iss)
+
+
+@router.post("/gorkaapi/token")
+def gorkaapi_token_endpoint(data: GorkaTokenRequest, request: Request):
+    return exchange_login_code(data, request.headers.get("user-agent"), request.client.host)
 
 
 @router.post("/register")

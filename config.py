@@ -25,6 +25,8 @@ EMAIL_SMTP = _required("EMAIL_SMTP")
 EMAIL_NAME = _required("EMAIL_NAME")
 EMAIL_PASSWORD = _required("EMAIL_PASSWORD")
 EMAIL_PORT = int(_required("EMAIL_PORT"))
+EMAIL_WITH_AUTO_VERIFY = _required("EMAIL_WITH_AUTO_VERIFY")
+OAUTH_PROVIDER = _required("OAUTH_PROVIDER")
 
 def _secret(name: str, min_length: int = 32) -> str:
     value = _required(name)
@@ -39,3 +41,11 @@ def _secret(name: str, min_length: int = 32) -> str:
 OTP_SECRET = _secret("OTP_SECRET").encode("utf-8")
 JWT_SECRET = _secret("JWT_SECRET")
 GOOGLE_CLIENT_IDS = [v.strip() for v in _required("GOOGLE_CLIENT_IDS").split(",") if v.strip()]
+
+# GorkaAPI (https://gorkaapi.pl/dev/apps). Sekret tylko w .env, nigdy w aplikacji mobilnej.
+GORKA_CLIENT_ID = _required("GORKA_CLIENT_ID")
+GORKA_CLIENT_SECRET = _required("GORKA_CLIENT_SECRET")
+# Callback backendu, co do znaku taki jak w panelu GorkaAPI.
+GORKA_REDIRECT_URI = _required("GORKA_REDIRECT_URI")
+# Dozwolone deep linki aplikacji (dokładne dopasowanie), np. listingapp://auth
+GORKA_APP_REDIRECTS = [v.strip() for v in _required("GORKA_APP_REDIRECTS").split(",") if v.strip()]

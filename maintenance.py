@@ -12,7 +12,7 @@ SESSION_RETENTION_DAYS = 30
 OTP_RETENTION_DAYS = 1
 
 
-def cleanup_expired() -> tuple[int, int]:
+def cleanup_expired() -> tuple[int, int, int]:
     with db.cursor() as cursor:
         cursor.execute(
             "DELETE FROM sessions "
@@ -26,15 +26,21 @@ def cleanup_expired() -> tuple[int, int]:
             (OTP_RETENTION_DAYS,),
         )
         otps = cursor.rowcount
-    return sessions, otps
+        cursor.execute(
+            "DELETE FROM oauth_login_requests WHERE created_at < UTC_TIMESTAMP(3) - INTERVAL %s DAY",
+            (OTP_RETENTION_DAYS,),
+        )
+        logins = cursor.rowcount
+    return sessions, otps, logins
 
 
 async def cleanup_loop():
     while True:
         try:
-            sessions, otps = await asyncio.to_thread(cleanup_expired)
-            if sessions or otps:
-                log.info("Sprzątanie: usunięto %s sesji i %s kodów OTP", sessions, otps)
+            sessions, otps, logins = await asyncio.to_thread(cleanup_expired)
+            if sessions or otps or logins:
+                log.info("Sprzątanie: usunięto %s sesji, %s kodów OTP i %s prób logowania OAuth",
+                         sessions, otps, logins)
         except Exception:
             log.exception("Sprzątanie bazy nie powiodło się")
         await asyncio.sleep(CLEANUP_INTERVAL_SECONDS)
