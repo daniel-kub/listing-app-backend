@@ -2,7 +2,7 @@
 
 Backend aplikacji z ogłoszeniami (marketplace), napisany w **FastAPI** z bazą **MySQL**.
 
-Obecnie gotowy jest moduł kont użytkowników: rejestracja z weryfikacją e-mail, logowanie hasłem i przez Google, reset hasła, sesje na wielu urządzeniach oraz zarządzanie urządzeniami. Moduł ogłoszeń jest w przygotowaniu.
+Obecnie gotowy jest moduł kont użytkowników: rejestracja z weryfikacją e-mail, logowanie hasłem, przez Google i przez GorkaAPI (konto szkolne), zakładanie profilu i weryfikacja tożsamości, reset hasła, sesje na wielu urządzeniach oraz zarządzanie urządzeniami. Moduł ogłoszeń jest w przygotowaniu.
 
 ## Spis treści
 
@@ -15,8 +15,10 @@ Obecnie gotowy jest moduł kont użytkowników: rejestracja z weryfikacją e-mai
   - [Przepływ tokenów](#przepływ-tokenów)
   - [Rejestracja i weryfikacja e-mail](#rejestracja-i-weryfikacja-e-mail)
   - [Logowanie](#logowanie)
+  - [GorkaAPI](#gorkaapi)
   - [Sesja i wylogowanie](#sesja-i-wylogowanie)
   - [Reset hasła](#reset-hasła)
+  - [Stan konta](#stan-konta)
   - [Użytkownik](#użytkownik)
   - [Limity](#limity)
 - [Baza danych](#baza-danych)
@@ -30,6 +32,7 @@ Obecnie gotowy jest moduł kont użytkowników: rejestracja z weryfikacją e-mai
 | Hasła | bcrypt |
 | Tokeny | JWT HS256 (PyJWT) + nieprzezroczyste refresh tokeny |
 | Logowanie Google | `google-auth` (weryfikacja ID tokenu) |
+| Logowanie GorkaAPI | OIDC z PKCE S256 (`requests`) |
 | E-mail | SMTP (`smtplib`), wysyłka w tle przez `BackgroundTasks` |
 
 ## Najważniejsze rozwiązania
@@ -42,6 +45,7 @@ Obecnie gotowy jest moduł kont użytkowników: rejestracja z weryfikacją e-mai
 - **Limity.** Liczba prób logowania i wysyłek kodów jest ograniczona (szczegóły w sekcji [Limity](#limity)).
 - **Reset hasła wylogowuje wszystkie urządzenia.**
 - **Ochrona przed zajęciem adresu e-mail.** Niezweryfikowane konto założone na cudzy adres zostaje przejęte przez właściciela, gdy zaloguje się przez Google. Hasło ustawione przez nieznaną osobę jest wtedy kasowane.
+- **Bezpieczne przypinanie konta szkolnego.** Weryfikacja przez GorkaAPI przypina konto szkolne tylko do konta z nagłówka `Authorization`, i to dopiero w osobnym żądaniu aplikacji. Link wysłany komuś innemu nie przypnie jego konta szkolnego do nadawcy.
 - **Sprzątanie bazy.** Zadanie w tle co godzinę usuwa stare sesje i kody OTP.
 
 ## Uruchomienie
@@ -52,6 +56,7 @@ Obecnie gotowy jest moduł kont użytkowników: rejestracja z weryfikacją e-mai
 - MySQL 8: lokalnie albo w Dockerze (gotowa konfiguracja w `db-docker/`)
 - Konto SMTP do wysyłki maili (port 465 albo 587)
 - Client ID z Google Cloud Console, jeśli ma działać logowanie przez Google
+- Dane klienta OIDC w GorkaAPI (client id, secret, zarejestrowany adres callbacku)
 
 ### 1. Zależności
 
@@ -90,6 +95,11 @@ Skopiuj `.env.example` do `.env` i uzupełnij wartości. Brak którejkolwiek zmi
 | `JWT_SECRET` | Sekret do podpisywania access tokenów, min. 32 znaki |
 | `OTP_SECRET` | Sekret do hashowania kodów OTP, min. 32 znaki |
 | `GOOGLE_CLIENT_IDS` | Akceptowane Client ID Google, rozdzielone przecinkami (np. web, Android, iOS) |
+| `GORKA_CLIENT_ID`, `GORKA_CLIENT_SECRET` | Dane klienta OIDC w GorkaAPI (sekret tylko w `.env`) |
+| `GORKA_REDIRECT_URI` | Adres callbacku zarejestrowany w GorkaAPI, np. `http://localhost:8000/api/auth/gorkaapi/callback` |
+| `GORKA_APP_REDIRECTS` | Dozwolone deep linki aplikacji, rozdzielone przecinkami, np. `listingapp://auth` |
+| `EMAIL_WITH_AUTO_VERIFY` | (opcjonalnie) Domena, np. szkolna: konta z mailem `@domena` są weryfikowane od razu po założeniu profilu |
+| `OAUTH_PROVIDER` | (opcjonalnie) Dostawca, którego przypięte konto daje automatyczną weryfikację po założeniu profilu (`gorkaapi`) |
 
 Sekrety można wygenerować poleceniem:
 
@@ -121,6 +131,7 @@ auth/
   router.py        # endpointy /api/auth/*
   login.py         # logowanie hasłem + limity prób
   google.py        # logowanie przez Google
+  gorkaapi.py      # logowanie i weryfikacja konta przez GorkaAPI (OIDC)
   register.py      # rejestracja
   otp.py           # kody OTP: wysyłka, weryfikacja, reset hasła
   session.py       # tokeny, odświeżanie, unieważnianie sesji
@@ -129,6 +140,7 @@ auth/
 user/
   router.py        # endpointy /api/user/*
   me.py            # dane użytkownika i lista urządzeń
+  profile.py       # lista klas i zakładanie profilu
 message/email.py   # wysyłka maili
 schema.sql         # schemat bazy
 ```
@@ -152,7 +164,7 @@ schema.sql         # schemat bazy
 
 ### Przepływ tokenów
 
-Logowanie (hasłem albo przez Google) zwraca parę tokenów:
+Logowanie (hasłem, przez Google albo GorkaAPI) zwraca parę tokenów:
 
 ```json
 {
@@ -248,6 +260,57 @@ Pierwsze logowanie zakłada konto automatycznie, a e-mail od razu jest oznaczony
 | 403 | `Twoje konto zostało zbanowane` |
 | 409 | `Konto z tym adresem email już istnieje. Zaloguj się dotychczasową metodą.` (konto z hasłem i zweryfikowanym mailem) |
 
+### GorkaAPI
+
+Logowanie kontem szkolnym przez OIDC, przygotowane pod aplikację React Native. Aplikacja generuje własną parę PKCE (`code_verifier` i `code_challenge` = base64url(SHA-256(verifier)) bez `=`, 43 znaki) i otwiera adres w **przeglądarce systemowej**. Tokeny GorkaAPI nie są nigdzie zapisywane.
+
+#### `GET /api/auth/gorkaapi/login?app_redirect=…&code_challenge=…`
+
+Otwierany w przeglądarce. `app_redirect` musi być dokładnie jednym z `GORKA_APP_REDIRECTS`. Przekierowuje na ekran logowania GorkaAPI, a po nim (`/callback`) z powrotem do aplikacji:
+
+- sukces: `<app_redirect>?code=<jednorazowy kod>` (ważny 2 minuty),
+- błąd: `<app_redirect>?error=…`, gdzie `error` to `access_denied` (anulowano), `email_not_verified`, `account_banned` albo `gorkaapi_error`.
+
+Zły `app_redirect`, `code_challenge` albo wygasły link kończą się stroną błędu w przeglądarce.
+
+Pierwsze logowanie zakłada konto. Konto z tym samym mailem (także zweryfikowane) zostaje połączone z GorkaAPI.
+
+#### `POST /api/auth/gorkaapi/token`
+
+```json
+{ "code": "<code z deep linku>", "code_verifier": "<weryfikator aplikacji>", "device_name": "iPhone 15", "device_type": "ios" }
+```
+
+| Status | Odpowiedź |
+|---|---|
+| 200 | [Para tokenów](#przepływ-tokenów) |
+| 400 | `Kod logowania jest nieprawidłowy albo wygasł` |
+
+#### `POST /api/auth/gorkaapi/verify` 🔒
+
+Weryfikacja już zalogowanego konta (w dowolnym [stanie](#stan-konta)) kontem szkolnym.
+
+```json
+{ "app_redirect": "listingapp://auth", "code_challenge": "<challenge aplikacji>" }
+```
+
+Zwraca `{"url": "…"}`, który aplikacja otwiera w przeglądarce systemowej. Powrót do aplikacji wygląda jak przy logowaniu (`?code=` albo `?error=`). Zły `app_redirect` lub `code_challenge` daje 422.
+
+#### `POST /api/auth/gorkaapi/verify/complete` 🔒
+
+```json
+{ "code": "<code z deep linku>", "code_verifier": "<weryfikator aplikacji>" }
+```
+
+Przypina konto GorkaAPI do konta z nagłówka `Authorization`. Mail z GorkaAPI może się różnić od maila konta.
+
+| Status | Odpowiedź |
+|---|---|
+| 200 | `{"message": "Konto zweryfikowane przez GorkaAPI", "state": "verified"}`; dla `uncreated_account` stan się nie zmienia, a konto zostanie zweryfikowane po założeniu profilu |
+| 400 | `Kod weryfikacji jest nieprawidłowy albo wygasł` (także kod z weryfikacji innego konta) |
+| 409 | `GORKAAPI_ALREADY_USED`: to konto GorkaAPI jest przypisane do innego konta |
+| 409 | `GORKAAPI_OTHER_LINKED`: do tego konta przypisano już inne konto GorkaAPI |
+
 ### Sesja i wylogowanie
 
 #### Odświeżenie tokenu
@@ -296,9 +359,41 @@ Wysyła kod do zmiany hasła. Zawsze zwraca **200** `{"message": "Jeśli konto i
 
 Po zmianie hasła **wszystkie sesje użytkownika są wylogowane**, a adres e-mail zostaje oznaczony jako zweryfikowany. Reset pozwala też ustawić hasło na koncie założonym przez Google.
 
+### Stan konta
+
+Pole `users.state` mówi, czy konto może korzystać z aplikacji:
+
+| Stan | Znaczenie |
+|---|---|
+| `uncreated_account` | Nowe konto bez profilu |
+| `unverified` | Profil założony, tożsamość czeka na potwierdzenie |
+| `verified` | Konto zweryfikowane |
+| `admin` | Administrator |
+
+Endpointy dla zweryfikowanych kont przy stanie `uncreated_account` albo `unverified` zwracają **403** z `detail` w postaci `{"code": "ACCOUNT_NOT_CREATED" | "ACCOUNT_NOT_VERIFIED", "message": "…"}`. Konto staje się `verified` po założeniu profilu, gdy mail jest w domenie `EMAIL_WITH_AUTO_VERIFY` albo przypięto już GorkaAPI, albo później przez [weryfikację GorkaAPI](#post-apiauthgorkaapiverify-).
+
 ### Użytkownik
 
-Wszystkie endpointy w tej sekcji wymagają zalogowania (🔒).
+Wszystkie endpointy w tej sekcji wymagają zalogowania (🔒). `/class` i `/profile` działają w każdym stanie konta, pozostałe wymagają stanu `verified` lub `admin`.
+
+#### `GET /api/user/class` 🔒
+
+Lista klas do wyboru przy zakładaniu profilu: `[{"id": 1, "name": "1A"}, …]`.
+
+#### `POST /api/user/profile` 🔒
+
+```json
+{ "username": "jan.kowalski", "first_name": "Jan", "last_name": "Kowalski", "class_id": 1 }
+```
+
+`username`: 3–50 znaków, litery, cyfry, `_`, `.` i `-` (wielkość liter nie ma znaczenia przy unikalności).
+
+| Status | Odpowiedź |
+|---|---|
+| 201 | Dane profilu |
+| 409 | `PROFILE_EXISTS`: profil już założony |
+| 409 | `USERNAME_TAKEN`: nazwa zajęta |
+| 422 | `CLASS_NOT_FOUND` albo błędne dane |
 
 #### `GET /api/user/me` 🔒
 
@@ -355,9 +450,12 @@ Schemat jest w [`schema.sql`](schema.sql). Wszystkie identyfikatory to UUID, a w
 
 | Tabela | Zawartość |
 |---|---|
-| `users` | Konta: e-mail, hash hasła (`NULL` dla kont tylko przez Google), data weryfikacji, flaga aktywności (ban) |
-| `oauth_accounts` | Powiązania kont z dostawcami logowania (Google) |
+| `users` | Konta: e-mail, hash hasła (`NULL` dla kont tylko przez OAuth), weryfikacja maila (`is_active`), ban (`is_banned`), stan konta (`state`) |
+| `oauth_accounts` | Powiązania kont z dostawcami logowania (Google, GorkaAPI) |
+| `oauth_login_requests` | Trwające logowania i weryfikacje przez GorkaAPI (`purpose` = `login` / `link`): hash `state`, PKCE, jednorazowy kod dla aplikacji |
 | `otp_codes` | Hashe kodów OTP z celem (`register`, `reset_password`), licznikiem prób i datą ważności |
 | `sessions` | Sesje urządzeń: hash bieżącego i poprzedniego refresh tokenu, opis urządzenia, IP, daty |
+| `classes`, `profiles` | Klasy i profile użytkowników (1:1 z `users`) |
+| `categories`, `listings`, `listing_images`, `filters`, `listing_filters` | Ogłoszenia (w przygotowaniu) |
 
 Schemat w Dockerze importuje się tylko przy pierwszym utworzeniu wolumenu. Zmiany w `schema.sql` trzeba wprowadzić ręcznie albo odtworzyć wolumen poleceniem `docker compose -f db-docker/docker-compose.yml down -v`, które **kasuje dane**.

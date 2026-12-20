@@ -32,12 +32,15 @@ CREATE TABLE oauth_accounts (
 CREATE TABLE oauth_login_requests (
     id                  CHAR(36)     NOT NULL DEFAULT (UUID()),
     provider            VARCHAR(50)  NOT NULL,        -- 'gorkaapi'
+    purpose             ENUM('login', 'link') NOT NULL DEFAULT 'login', -- link = weryfikacja zalogowanego konta
     state_hash          CHAR(64)     NOT NULL,        -- SHA-256 (hex) parametru state
     code_verifier       VARCHAR(128) NOT NULL,        -- PKCE wobec providera, tylko na serwerze
     app_redirect        VARCHAR(255) NOT NULL,        -- deep link aplikacji
     app_code_challenge  CHAR(43)     NOT NULL,        -- PKCE S256 aplikacji wobec nas
     login_code_hash     CHAR(64)     NULL,            -- SHA-256 jednorazowego kodu dla aplikacji
-    user_id             CHAR(36)     NULL,
+    user_id             CHAR(36)     NULL,            -- login: po callbacku; link: konto z Bearera
+    provider_user_id    VARCHAR(255) NULL,            -- link: `sub` z GorkaAPI, przypinany w /verify/complete
+    provider_email      VARCHAR(255) NULL,
     created_at          DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     expires_at          DATETIME(3)  NOT NULL,
     callback_at         DATETIME(3)  NULL,            -- state zużyty

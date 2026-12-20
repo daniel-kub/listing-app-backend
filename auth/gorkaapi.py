@@ -17,6 +17,14 @@ i dostosowane do React Native, które nie ma ciasteczek sesji przeglądarki:
    Dzięki weryfikatorowi kodu nie wykorzysta inna aplikacja, która
    przechwyciłaby deep link.
 
+Weryfikacja istniejącego konta (purpose = 'link'): zalogowany użytkownik (Bearer)
+wysyła POST /api/auth/gorkaapi/verify i dostaje adres do otwarcia w przeglądarce.
+Dalej jak wyżej, tylko callback niczego nie przypina: zapisuje `sub` z GorkaAPI,
+a przypięcie do konta z Bearera robi dopiero POST /api/auth/gorkaapi/verify/complete
+(Bearer + kod + weryfikator). Dzięki temu ktoś, kto wyśle ofierze swój link,
+nie przypnie jej konta szkolnego do siebie: kod trafi na telefon ofiary.
+Mail z GorkaAPI może się różnić od maila konta i niczego tu nie wyszukujemy po mailu.
+
 Tokeny GorkaAPI nie są nigdzie zapisywane: profil bierzemy z /userinfo i je porzucamy.
 """
 import base64
@@ -48,6 +56,8 @@ STATE_TTL = timedelta(minutes=10)
 LOGIN_CODE_TTL = timedelta(minutes=2)
 HTTP_TIMEOUT = 10
 _CODE_CHALLENGE_RE = re.compile(r"^[A-Za-z0-9_-]{43}$")  # base64url(SHA-256) bez "="
+PURPOSE_LOGIN = "login"
+PURPOSE_LINK = "link"
 
 
 class GorkaTokenRequest(BaseModel):
@@ -55,6 +65,16 @@ class GorkaTokenRequest(BaseModel):
     code_verifier: str = Field(min_length=43, max_length=128)
     device_name: str | None = None
     device_type: str | None = None
+
+
+class GorkaVerifyStart(BaseModel):
+    app_redirect: str = Field(max_length=255)
+    code_challenge: str
+
+
+class GorkaVerifyComplete(BaseModel):
+    code: str = Field(min_length=1, max_length=128)
+    code_verifier: str = Field(min_length=43, max_length=128)
 
 
 def _utcnow() -> datetime:
@@ -99,23 +119,41 @@ def _app_redirect(app_redirect: str, **params: str) -> RedirectResponse:
     return RedirectResponse(f"{app_redirect}{separator}{urlencode(params)}", status_code=302)
 
 
+def _validate_app_params(app_redirect: str, code_challenge: str) -> str | None:
+    if app_redirect not in config.GORKA_APP_REDIRECTS:
+        return "Nieznany adres powrotu do aplikacji."
+    if not _CODE_CHALLENGE_RE.fullmatch(code_challenge):
+        return "Nieprawidłowy parametr code_challenge."
+    return None
+
+
 def start_login(app_redirect: str, code_challenge: str):
     """GET /login: nowy `state` i `code_verifier` przy każdym logowaniu, zapis w bazie."""
-    if app_redirect not in config.GORKA_APP_REDIRECTS:
-        return _error_page("Nieznany adres powrotu do aplikacji.")
-    if not _CODE_CHALLENGE_RE.fullmatch(code_challenge):
-        return _error_page("Nieprawidłowy parametr code_challenge.")
+    error = _validate_app_params(app_redirect, code_challenge)
+    if error:
+        return _error_page(error)
+    return RedirectResponse(_create_request(PURPOSE_LOGIN, None, app_redirect, code_challenge), status_code=302)
 
+
+def start_verify(user_id: str, data: GorkaVerifyStart) -> dict:
+    """POST /verify (Bearer): adres GorkaAPI do otwarcia w przeglądarce systemowej."""
+    error = _validate_app_params(data.app_redirect, data.code_challenge)
+    if error:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=error)
+    return {"url": _create_request(PURPOSE_LINK, user_id, data.app_redirect, data.code_challenge)}
+
+
+def _create_request(purpose: str, user_id: str | None, app_redirect: str, code_challenge: str) -> str:
     verifier = secrets.token_urlsafe(32)
     state = secrets.token_urlsafe(16)
     now = _utcnow()
     with db.cursor() as cursor:
         cursor.execute(
             "INSERT INTO oauth_login_requests "
-            "(id, provider, state_hash, code_verifier, app_redirect, app_code_challenge, created_at, expires_at) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
-            (str(uuid.uuid4()), PROVIDER, _hash(state), verifier, app_redirect, code_challenge,
-             now, now + STATE_TTL),
+            "(id, provider, purpose, user_id, state_hash, code_verifier, app_redirect, app_code_challenge, "
+            "created_at, expires_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            (str(uuid.uuid4()), PROVIDER, purpose, user_id, _hash(state), verifier, app_redirect,
+             code_challenge, now, now + STATE_TTL),
         )
 
     params = {
@@ -127,7 +165,7 @@ def start_login(app_redirect: str, code_challenge: str):
         "code_challenge": _s256(verifier),
         "code_challenge_method": "S256",
     }
-    return RedirectResponse(f"{_oidc()['authorization_endpoint']}?{urlencode(params)}", status_code=302)
+    return f"{_oidc()['authorization_endpoint']}?{urlencode(params)}"
 
 
 def handle_callback(code: str | None, state: str | None, error: str | None, iss: str | None):
@@ -138,7 +176,7 @@ def handle_callback(code: str | None, state: str | None, error: str | None, iss:
     # Zużycie `state` w transakcji: drugie otwarcie tego samego adresu nic nie znajdzie.
     with db.cursor(transaction=True) as cursor:
         cursor.execute(
-            "SELECT id, code_verifier, app_redirect FROM oauth_login_requests "
+            "SELECT id, code_verifier, app_redirect, purpose FROM oauth_login_requests "
             "WHERE state_hash = %s AND provider = %s AND callback_at IS NULL "
             "AND expires_at > UTC_TIMESTAMP(3) FOR UPDATE",
             (_hash(state), PROVIDER),
@@ -151,7 +189,7 @@ def handle_callback(code: str | None, state: str | None, error: str | None, iss:
             )
     if row is None:
         return _error_page("Link logowania wygasł albo został już użyty.")
-    request_id, verifier, app_redirect = row
+    request_id, verifier, app_redirect, purpose = row
 
     if error:
         # access_denied = uczeń nacisnął "Anuluj" na ekranie zgody.
@@ -159,20 +197,26 @@ def handle_callback(code: str | None, state: str | None, error: str | None, iss:
     if not code or (iss is not None and iss != ISSUER):
         return _app_redirect(app_redirect, error="gorkaapi_error")
 
+    login_code = secrets.token_urlsafe(32)
     try:
         profile = _fetch_profile(code, verifier)
-        user_id = _get_or_create_gorka_user(profile)
+        if purpose == PURPOSE_LINK:
+            # Tylko zapamiętujemy konto szkolne; przypięcie w complete_verify (z Bearerem).
+            sql = ("UPDATE oauth_login_requests SET provider_user_id = %s, provider_email = %s, "
+                   "login_code_hash = %s, expires_at = %s WHERE id = %s")
+            args = (profile["sub"], profile.get("email"), _hash(login_code), _utcnow() + LOGIN_CODE_TTL, request_id)
+        else:
+            _require_verified_email(profile)
+            user_id = _get_or_create_gorka_user(profile)
+            sql = ("UPDATE oauth_login_requests SET user_id = %s, login_code_hash = %s, expires_at = %s "
+                   "WHERE id = %s")
+            args = (user_id, _hash(login_code), _utcnow() + LOGIN_CODE_TTL, request_id)
     except HTTPException as exc:
         code_name = exc.detail["code"] if isinstance(exc.detail, dict) else "gorkaapi_error"
         return _app_redirect(app_redirect, error=code_name)
 
-    login_code = secrets.token_urlsafe(32)
     with db.cursor() as cursor:
-        cursor.execute(
-            "UPDATE oauth_login_requests SET user_id = %s, login_code_hash = %s, expires_at = %s "
-            "WHERE id = %s",
-            (user_id, _hash(login_code), _utcnow() + LOGIN_CODE_TTL, request_id),
-        )
+        cursor.execute(sql, args)
     return _app_redirect(app_redirect, code=login_code)
 
 
@@ -207,9 +251,13 @@ def _fetch_profile(code: str, verifier: str) -> dict:
 
     if not profile.get("sub"):
         raise _gorka_error()
+    return profile
+
+
+def _require_verified_email(profile: dict):
+    # Tylko logowanie: users.email jest wymagane, a po mailu łączymy konta.
     if not profile.get("email") or profile.get("email_verified") is not True:
         raise HTTPException(status_code=403, detail={"code": "email_not_verified", "message": "Konto GorkaAPI nie ma potwierdzonego adresu email."})
-    return profile
 
 
 def _gorka_error():
@@ -305,9 +353,9 @@ def exchange_login_code(data: GorkaTokenRequest, request_user_agent: str | None,
     with db.cursor(transaction=True) as cursor:
         cursor.execute(
             "SELECT id, user_id, app_code_challenge FROM oauth_login_requests "
-            "WHERE login_code_hash = %s AND provider = %s AND used_at IS NULL "
+            "WHERE login_code_hash = %s AND provider = %s AND purpose = %s AND used_at IS NULL "
             "AND expires_at > UTC_TIMESTAMP(3) FOR UPDATE",
-            (_hash(data.code), PROVIDER),
+            (_hash(data.code), PROVIDER, PURPOSE_LOGIN),
         )
         row = cursor.fetchone()
         if row is not None:
@@ -325,3 +373,71 @@ def exchange_login_code(data: GorkaTokenRequest, request_user_agent: str | None,
         device_name=data.device_name,
         device_type=data.device_type,
     )
+
+
+def _conflict(code: str, message: str):
+    return HTTPException(status_code=status.HTTP_409_CONFLICT, detail={"code": code, "message": message})
+
+
+def complete_verify(user_id: str, data: GorkaVerifyComplete) -> dict:
+    """POST /verify/complete (Bearer): przypina konto GorkaAPI do konta z Bearera.
+
+    Tylko do tego konta: niczego nie szukamy ani nie zakładamy po mailu.
+    """
+    with db.cursor(transaction=True) as cursor:
+        # user_id w warunku: kod z cudzej weryfikacji nic nie da.
+        cursor.execute(
+            "SELECT id, app_code_challenge, provider_user_id, provider_email FROM oauth_login_requests "
+            "WHERE login_code_hash = %s AND provider = %s AND purpose = %s AND user_id = %s "
+            "AND used_at IS NULL AND expires_at > UTC_TIMESTAMP(3) FOR UPDATE",
+            (_hash(data.code), PROVIDER, PURPOSE_LINK, user_id),
+        )
+        row = cursor.fetchone()
+        if row is not None:
+            cursor.execute(
+                "UPDATE oauth_login_requests SET used_at = UTC_TIMESTAMP(3) WHERE id = %s",
+                (row[0],),
+            )
+    # Wyjątek dopiero po bloku `with`, żeby zużycie kodu zostało zapisane.
+    if row is None or not hmac.compare_digest(_s256(data.code_verifier), row[1]):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Kod weryfikacji jest nieprawidłowy albo wygasł")
+    _, _, sub, email = row
+
+    try:
+        with db.cursor(transaction=True) as cursor:
+            cursor.execute("SELECT state FROM users WHERE id = %s FOR UPDATE", (user_id,))
+            (state,) = cursor.fetchone()
+
+            cursor.execute(
+                "SELECT user_id, provider_user_id FROM oauth_accounts "
+                "WHERE provider = %s AND (provider_user_id = %s OR user_id = %s)",
+                (PROVIDER, sub, user_id),
+            )
+            links = cursor.fetchall()
+            if any(linked_user != user_id for linked_user, _ in links):
+                raise _conflict("GORKAAPI_ALREADY_USED", "To konto GorkaAPI jest już przypisane do innego konta.")
+            if any(linked_sub != sub for _, linked_sub in links):
+                raise _conflict("GORKAAPI_OTHER_LINKED", "Do tego konta jest już przypisane inne konto GorkaAPI.")
+
+            if not links:
+                cursor.execute(
+                    "INSERT INTO oauth_accounts (id, user_id, provider, provider_user_id, provider_email) "
+                    "VALUES (%s, %s, %s, %s, %s)",
+                    (str(uuid.uuid4()), user_id, PROVIDER, sub, email),
+                )
+            # uncreated_account zostaje: profil założy się z auto-weryfikacją (user/profile.py),
+            # admin też zostaje.
+            if state == "unverified":
+                cursor.execute("UPDATE users SET state = 'verified' WHERE id = %s", (user_id,))
+                state = "verified"
+    except IntegrityError as exc:
+        if exc.errno != 1062:
+            raise
+        # Równolegle ktoś przypiął to samo konto GorkaAPI.
+        raise _conflict("GORKAAPI_ALREADY_USED", "To konto GorkaAPI jest już przypisane do innego konta.")
+
+    if state == "uncreated_account":
+        message = "Konto GorkaAPI przypisane. Konto zostanie zweryfikowane po założeniu profilu."
+    else:
+        message = "Konto zweryfikowane przez GorkaAPI"
+    return {"message": message, "state": state}

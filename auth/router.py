@@ -3,7 +3,16 @@ from typing import Annotated
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Request, status  # type: ignore
 
 from auth.google import GoogleLoginRequest, google_login
-from auth.gorkaapi import GorkaTokenRequest, exchange_login_code, handle_callback, start_login
+from auth.gorkaapi import (
+    GorkaTokenRequest,
+    GorkaVerifyComplete,
+    GorkaVerifyStart,
+    complete_verify,
+    exchange_login_code,
+    handle_callback,
+    start_login,
+    start_verify,
+)
 from auth.login import LoginData, login
 from auth.otp import (
     PURPOSE_REGISTER,
@@ -49,6 +58,18 @@ def gorkaapi_callback_endpoint(
 @router.post("/gorkaapi/token")
 def gorkaapi_token_endpoint(data: GorkaTokenRequest, request: Request):
     return exchange_login_code(data, request.headers.get("user-agent"), request.client.host)
+
+
+# Weryfikacja zalogowanego konta (w dowolnym stanie) przez GorkaAPI. Przypina konto
+# szkolne tylko do konta z Bearera, bez szukania po mailu.
+@router.post("/gorkaapi/verify")
+def gorkaapi_verify_endpoint(data: GorkaVerifyStart, user=Depends(get_current_session)):
+    return start_verify(user["user_id"], data)
+
+
+@router.post("/gorkaapi/verify/complete")
+def gorkaapi_verify_complete_endpoint(data: GorkaVerifyComplete, user=Depends(get_current_session)):
+    return complete_verify(user["user_id"], data)
 
 
 @router.post("/register")
