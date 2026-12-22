@@ -134,10 +134,12 @@ def revoke_session(user_id: str, session_id: str) -> bool:
         return cursor.rowcount == 1
 
 
-def revoke_all_sessions(cursor, user_id: str):
+def revoke_all_sessions(cursor, user_id: str, except_session_id: str | None = None):
+    # `<=>` (NULL-safe): bez wyjątku (NULL) wylogowuje wszystkie sesje.
     cursor.execute(
-        "UPDATE sessions SET revoked_at = UTC_TIMESTAMP(3) WHERE user_id = %s AND revoked_at IS NULL",
-        (user_id,),
+        "UPDATE sessions SET revoked_at = UTC_TIMESTAMP(3) "
+        "WHERE user_id = %s AND revoked_at IS NULL AND NOT (id <=> %s)",
+        (user_id, except_session_id),
     )
 
 

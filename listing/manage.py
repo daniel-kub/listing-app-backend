@@ -58,10 +58,11 @@ def _listing_details(cursor, listing_id: str, user_id: str):
     """Ogłoszenie widoczne dla `user_id` (te same zasady co lista) albo None."""
     cursor.execute(
         "SELECT l.id, l.name, l.price, l.category_id, l.description, "
-        "  l.verification_status AS status, (l.user_id = %s) AS is_mine, l.created_at, l.updated_at "
+        "  l.verification_status AS status, (l.user_id = %s) AS is_mine, l.created_at, l.updated_at, "
+        "  EXISTS (SELECT 1 FROM listing_favorites f WHERE f.listing_id = l.id AND f.user_id = %s) AS is_favorite "
         "FROM listings l JOIN users u ON u.id = l.user_id "
         "WHERE l.id = %s AND ((l.verification_status = 'accepted' AND u.is_banned = 0) OR l.user_id = %s)",
-        (user_id, listing_id, user_id),
+        (user_id, user_id, listing_id, user_id),
     )
     listing = cursor.fetchone()
     if listing is None:
@@ -76,7 +77,13 @@ def _listing_details(cursor, listing_id: str, user_id: str):
         (listing_id,),
     )
     images = [{"url": image_url(row["file_name"]), "position": row["position"]} for row in cursor.fetchall()]
-    return {**listing, "is_mine": bool(listing["is_mine"]), "filters": filters, "images": images}
+    return {
+        **listing,
+        "is_mine": bool(listing["is_mine"]),
+        "is_favorite": bool(listing["is_favorite"]),
+        "filters": filters,
+        "images": images,
+    }
 
 
 def get_listing(user_id: str, listing_id: str):
@@ -92,7 +99,7 @@ def update_listing(user_id: str, listing_id: str, data: UpdateListingBody):
     with db.cursor(transaction=True, dictionary=True) as cursor:
         # FOR UPDATE: równoległa edycja tego samego ogłoszenia czeka na koniec tej.
         cursor.execute(
-            "SELECT category_id FROM listings WHERE id = %s AND user_id = %s FOR UPDATE",
+            "SELECT category_id, verification_status FROM listings WHERE id = %s AND user_id = %s FOR UPDATE",
             (listing_id, user_id),
         )
         current = cursor.fetchone()
@@ -100,6 +107,15 @@ def update_listing(user_id: str, listing_id: str, data: UpdateListingBody):
             raise _not_found()
         if not changes:
             return _listing_details(cursor, listing_id, user_id)
+        # Do czasu decyzji treść jest zamrożona, żeby decyzja nie dotyczyła starej wersji.
+        if current["verification_status"] in ("pending", "processing"):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={
+                    "code": "LISTING_BEING_VERIFIED",
+                    "message": "Ogłoszenie czeka na weryfikację. Edycja będzie możliwa po jej zakończeniu.",
+                },
+            )
 
         category_id = data.category_id if "category_id" in changes else current["category_id"]
         category_changed = category_id != current["category_id"]
@@ -110,7 +126,6 @@ def update_listing(user_id: str, listing_id: str, data: UpdateListingBody):
         if category_changed:
             columns["category_id"] = category_id
         # Zmieniona treść musi przejść weryfikację od nowa; inaczej edycja omijałaby JEV-a.
-        # Jeśli cron właśnie je weryfikuje, jego decyzja się nie zapisze (warunek na `processing`).
         verification_status = "pending" if config.AI_VERIFICATION_MODE else "accepted"
         assignments = ", ".join(f"{column} = %s" for column in columns)
         cursor.execute(

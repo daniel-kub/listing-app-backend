@@ -1,5 +1,4 @@
 import json
-import math
 import uuid
 from decimal import Decimal
 from typing import Annotated, Any
@@ -38,7 +37,8 @@ def _invalid(code: str, message: str, **extra):
 
 
 def _is_number(value) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    # Granica odrzuca też NaN, nieskończoność i liczby za duże dla bazy.
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and -1e15 < value < 1e15
 
 
 def _valid_filter_value(definition: dict, value) -> bool:

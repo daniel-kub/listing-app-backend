@@ -398,8 +398,18 @@ Lista klas do wyboru przy zakładaniu profilu: `[{"id": 1, "name": "1A"}, …]`.
 #### `GET /api/user/me` 🔒
 
 ```json
-{ "id": "6f1c…", "email": "jan@example.com" }
+{
+  "id": "6f1c…",
+  "email": "jan@example.com",
+  "username": "jan.nowak",
+  "first_name": "Jan",
+  "last_name": "Nowak",
+  "class_name": "1A",
+  "avatar_url": "/media/avatars/3f2a….webp"
+}
 ```
+
+`class_name` i `avatar_url` mogą być `null`. Konto bez profilu ma `null` we wszystkich polach poza `id` i `email`.
 
 #### `GET /api/user/devices` 🔒
 

@@ -9,6 +9,7 @@ from auth.router import router as auth_router
 from listing.images import LISTING_IMAGES_DIR, LISTING_IMAGES_URL
 from listing.router import router as listing_router
 from maintenance import cleanup_loop
+from user.avatar import AVATARS_DIR, AVATARS_URL
 from user.router import router as user_router
 from verification.cron import accept_waiting, verification_loop
 
@@ -36,3 +37,5 @@ app.include_router(listing_router)
 # Zdjęcia ogłoszeń (WebP). Na produkcji lepiej serwować ten katalog bezpośrednio z nginx.
 LISTING_IMAGES_DIR.mkdir(parents=True, exist_ok=True)
 app.mount(LISTING_IMAGES_URL, StaticFiles(directory=LISTING_IMAGES_DIR), name="listing_images")
+AVATARS_DIR.mkdir(parents=True, exist_ok=True)
+app.mount(AVATARS_URL, StaticFiles(directory=AVATARS_DIR), name="avatars")

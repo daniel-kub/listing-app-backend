@@ -21,9 +21,7 @@ class CreateProfileData(BaseModel):
     first_name: PersonName
     last_name: PersonName
     class_id: int = Field(gt=0)
-    # TODO: opcjonalne zdjęcie profilowe. Zapomniałem o nim wspomnieć przy
-    # projektowaniu bazy, więc w tabeli `profiles` nie ma na nie kolumny
-    # (np. `avatar_file_name VARCHAR(255) NULL`). Do dopisania razem z uploadem plików.
+    # Opcjonalne zdjęcie profilowe wysyła się osobno: PUT /api/user/profile/avatar (user/avatar.py).
 
 
 def _conflict(code: str, message: str):

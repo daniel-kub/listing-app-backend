@@ -1,10 +1,23 @@
 import db
+from user.avatar import avatar_url
+
+
+def _with_avatar_url(row):
+    if row is not None:
+        row["avatar_url"] = avatar_url(row.pop("avatar_file_name"))
+    return row
 
 
 def me(user):
     with db.cursor(dictionary=True) as cursor:
-        cursor.execute("SELECT id, email FROM users WHERE id = %s", (user["user_id"],))
-        return cursor.fetchone()
+        cursor.execute(
+            "SELECT u.id, u.email, p.username, p.first_name, p.last_name, c.name AS class_name, "
+            "p.avatar_file_name FROM users u "
+            "LEFT JOIN profiles p ON p.id = u.id "
+            "LEFT JOIN classes c ON c.id = p.class_id WHERE u.id = %s",
+            (user["user_id"],),
+        )
+        return _with_avatar_url(cursor.fetchone())
 
 
 def my_devices(user):
@@ -34,7 +47,9 @@ def public_profile(user_id: str):
     """Dane widoczne dla innych użytkowników: bez maila, sesji i flag konta."""
     with db.cursor(dictionary=True) as cursor:
         cursor.execute(
-            "SELECT id, created_at FROM users WHERE id = %s AND is_active = 1 AND is_banned = 0",
+            "SELECT u.id, u.created_at, p.avatar_file_name FROM users u "
+            "LEFT JOIN profiles p ON p.id = u.id "
+            "WHERE u.id = %s AND u.is_active = 1 AND u.is_banned = 0",
             (user_id,),
         )
-        return cursor.fetchone()
+        return _with_avatar_url(cursor.fetchone())

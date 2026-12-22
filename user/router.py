@@ -1,6 +1,7 @@
-from fastapi import APIRouter, Depends, HTTPException, status  # type: ignore
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, status  # type: ignore
 
 from auth.session import get_current_session, get_current_user
+from user.avatar import remove_avatar, set_avatar
 from user.me import me, my_devices, public_profile
 from user.profile import CreateProfileData, create_profile, list_classes
 
@@ -30,6 +31,17 @@ def classes():
 @router.post("/profile", status_code=status.HTTP_201_CREATED)
 def new_profile(data: CreateProfileData, user=Depends(get_current_session)):
     return create_profile(user["user_id"], data)
+
+
+# Zwykłe `def`: kompresja zdjęcia jest CPU-bound, FastAPI uruchomi to w puli wątków.
+@router.put("/profile/avatar")
+def upload_avatar(image: UploadFile, user=Depends(get_current_session)):
+    return set_avatar(user["user_id"], image)
+
+
+@router.delete("/profile/avatar", status_code=status.HTTP_204_NO_CONTENT)
+def delete_avatar(user=Depends(get_current_session)):
+    remove_avatar(user["user_id"])
 
 
 @router.get("/{user_id}", dependencies=[Depends(get_current_user)])

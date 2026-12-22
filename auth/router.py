@@ -2,6 +2,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Request, status  # type: ignore
 
+from auth.change_password import ChangePasswordData, change_password
 from auth.google import GoogleLoginRequest, google_login
 from auth.gorkaapi import (
     GorkaTokenRequest,
@@ -95,6 +96,12 @@ def reset_password_endpoint(data: EmailData, background_task: BackgroundTasks):
 @router.post("/reset-password/verify")
 def verify_reset_password_endpoint(data: PasswordChange):
     return verify_change_password_otp(data.email, data.code, data.new_password)
+
+
+# get_current_session: hasło można zmienić w dowolnym stanie konta.
+@router.post("/change-password")
+def change_password_endpoint(data: ChangePasswordData, user=Depends(get_current_session)):
+    return change_password(user["user_id"], user["session_id"], data)
 
 
 @router.post("/session_token")

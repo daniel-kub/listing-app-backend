@@ -108,8 +108,7 @@ CREATE TABLE profiles (
     first_name  VARCHAR(100)      NOT NULL,         -- prawdziwe imię
     last_name   VARCHAR(100)      NOT NULL,         -- prawdziwe nazwisko
     class_id    SMALLINT UNSIGNED NULL,
-    -- TODO: zdjęcie profilowe (opcjonalne) — zapomniałem o nim wspomnieć przy
-    -- projektowaniu bazy, np. avatar_file_name VARCHAR(255) NULL.
+    avatar_file_name VARCHAR(255) NULL,             -- plik w UPLOAD_DIR/avatars; NULL = brak zdjęcia
     created_at  DATETIME(3)       NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     updated_at  DATETIME(3)       NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
     PRIMARY KEY (id),
@@ -172,6 +171,17 @@ CREATE TABLE listing_images (
     UNIQUE KEY uq_listing_images_file (file_name),
     KEY idx_listing_images_listing (listing_id, position),
     CONSTRAINT fk_listing_images_listing FOREIGN KEY (listing_id) REFERENCES listings(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Polubione ogłoszenia (n:n użytkownik–ogłoszenie).
+CREATE TABLE listing_favorites (
+    user_id     CHAR(36)     NOT NULL,
+    listing_id  CHAR(36)     NOT NULL,
+    created_at  DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (user_id, listing_id),
+    KEY idx_listing_favorites_listing (listing_id),
+    CONSTRAINT fk_listing_favorites_user    FOREIGN KEY (user_id)    REFERENCES users(id)    ON DELETE CASCADE,
+    CONSTRAINT fk_listing_favorites_listing FOREIGN KEY (listing_id) REFERENCES listings(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ---------------------------------------------------------------------------

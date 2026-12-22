@@ -32,7 +32,7 @@ def _image_error(code: str, message: str, index: int, http_status=status.HTTP_42
     return HTTPException(status_code=http_status, detail={"code": code, "message": message, "index": index})
 
 
-def to_webp(upload: UploadFile, index: int) -> bytes:
+def to_webp(upload: UploadFile, index: int, max_dimension: int = MAX_DIMENSION) -> bytes:
     """Zwraca zdjęcie jako WebP: obrócone wg EXIF, zmniejszone, bez metadanych (np. GPS)."""
     data = upload.file.read(MAX_FILE_BYTES + 1)
     if len(data) > MAX_FILE_BYTES:
@@ -49,7 +49,7 @@ def to_webp(upload: UploadFile, index: int) -> bytes:
             if source.width * source.height > MAX_PIXELS:
                 raise _image_error("IMAGE_TOO_LARGE", "Zdjęcie ma za dużą rozdzielczość.", index)
             image = ImageOps.exif_transpose(source)
-            image.thumbnail((MAX_DIMENSION, MAX_DIMENSION), Image.Resampling.LANCZOS)
+            image.thumbnail((max_dimension, max_dimension), Image.Resampling.LANCZOS)
             has_alpha = image.mode in ("RGBA", "LA") or (image.mode == "P" and "transparency" in image.info)
             image = image.convert("RGBA" if has_alpha else "RGB")
             icc_profile = image.info.get("icc_profile")
@@ -63,22 +63,22 @@ def to_webp(upload: UploadFile, index: int) -> bytes:
     return out.getvalue()
 
 
-def save_images(images: list[bytes]) -> list[str]:
+def save_images(images: list[bytes], directory: Path = LISTING_IMAGES_DIR) -> list[str]:
     """Zapisuje pliki i zwraca ich nazwy; przy błędzie usuwa to, co zdążyło się zapisać."""
-    LISTING_IMAGES_DIR.mkdir(parents=True, exist_ok=True)
+    directory.mkdir(parents=True, exist_ok=True)
     names: list[str] = []
     try:
         for data in images:
             name = f"{uuid.uuid4().hex}.webp"
-            with open(LISTING_IMAGES_DIR / name, "xb") as file:
+            with open(directory / name, "xb") as file:
                 names.append(name)
                 file.write(data)
     except BaseException:
-        delete_images(names)
+        delete_images(names, directory)
         raise
     return names
 
 
-def delete_images(names: list[str]):
+def delete_images(names: list[str], directory: Path = LISTING_IMAGES_DIR):
     for name in names:
-        (LISTING_IMAGES_DIR / name).unlink(missing_ok=True)
+        (directory / name).unlink(missing_ok=True)

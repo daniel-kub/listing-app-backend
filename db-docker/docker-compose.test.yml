@@ -1,0 +1,24 @@
+# Jednorazowa baza dla testów (tests/conftest.py uruchamia ją i usuwa sam).
+# Osobny projekt i port, dane w RAM: nie ma nic wspólnego z lokalną bazą z docker-compose.yml.
+name: listing-app-test
+services:
+  mysql:
+    image: mysql:8.4
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_0900_bin", "--default-time-zone=+00:00"]
+    environment:
+      MYSQL_ROOT_PASSWORD: test-root
+      MYSQL_DATABASE: listing_app_test
+      MYSQL_USER: test
+      MYSQL_PASSWORD: test
+      TZ: UTC
+    ports:
+      - "127.0.0.1:3307:3306"
+    tmpfs:
+      - /var/lib/mysql
+    volumes:
+      - ../schema.sql:/docker-entrypoint-initdb.d/01-listing.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=test mysql --protocol=TCP -h 127.0.0.1 -u test listing_app_test -e 'SELECT 1 FROM category_filters LIMIT 1' > /dev/null"]
+      interval: 2s
+      timeout: 5s
+      retries: 60
