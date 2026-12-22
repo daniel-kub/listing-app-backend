@@ -3,7 +3,7 @@ from typing import Annotated
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Request, status  # type: ignore
 
 from auth.change_password import ChangePasswordData, change_password
-from auth.google import GoogleLoginRequest, google_login
+from auth.google import GoogleLinkRequest, GoogleLoginRequest, google_login, link_google, unlink_google
 from auth.gorkaapi import (
     GorkaTokenRequest,
     GorkaVerifyComplete,
@@ -14,6 +14,7 @@ from auth.gorkaapi import (
     start_login,
     start_verify,
 )
+from auth.linked_accounts import linked_accounts
 from auth.login import LoginData, login
 from auth.otp import (
     PURPOSE_REGISTER,
@@ -37,6 +38,25 @@ def login_endpoint(data: LoginData, request: Request):
 @router.post("/google")
 def google_login_endpoint(data: GoogleLoginRequest, request: Request):
     return google_login(data, request.headers.get("user-agent"), request.client.host)
+
+
+# Ustawienia: konta zewnętrzne podpięte do zalogowanego konta (w dowolnym stanie).
+# GorkaAPI podpina się przez /gorkaapi/verify i /gorkaapi/verify/complete niżej.
+@router.get("/linked-accounts")
+def linked_accounts_endpoint(user=Depends(get_current_session)):
+    return linked_accounts(user["user_id"])
+
+
+@router.post("/google/link")
+def google_link_endpoint(
+    data: GoogleLinkRequest, background_task: BackgroundTasks, user=Depends(get_current_session)
+):
+    return link_google(user["user_id"], data, background_task)
+
+
+@router.delete("/google/link")
+def google_unlink_endpoint(user=Depends(get_current_session)):
+    return unlink_google(user["user_id"], user["session_id"])
 
 
 # GorkaAPI: /login i /callback otwiera przeglądarka systemowa (nie fetch z aplikacji),
@@ -69,8 +89,10 @@ def gorkaapi_verify_endpoint(data: GorkaVerifyStart, user=Depends(get_current_se
 
 
 @router.post("/gorkaapi/verify/complete")
-def gorkaapi_verify_complete_endpoint(data: GorkaVerifyComplete, user=Depends(get_current_session)):
-    return complete_verify(user["user_id"], data)
+def gorkaapi_verify_complete_endpoint(
+    data: GorkaVerifyComplete, background_task: BackgroundTasks, user=Depends(get_current_session)
+):
+    return complete_verify(user["user_id"], data, background_task)
 
 
 @router.post("/register")

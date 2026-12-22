@@ -9,6 +9,7 @@ Obecnie gotowy jest moduł kont użytkowników: rejestracja z weryfikacją e-mai
 - [Stack](#stack)
 - [Najważniejsze rozwiązania](#najważniejsze-rozwiązania)
 - [Uruchomienie](#uruchomienie)
+- [Wdrożenie na Railway](#wdrożenie-na-railway)
 - [Struktura projektu](#struktura-projektu)
 - [API](#api)
   - [Konwencje](#konwencje)
@@ -122,6 +123,31 @@ python3 -c "import secrets; print(secrets.token_urlsafe(48))"
 API działa pod `http://localhost:8000`, a interaktywna dokumentacja (Swagger) pod `http://localhost:8000/docs`.
 
 > Za reverse proxy (nginx, Cloudflare) uruchamiaj serwer z `--proxy-headers`. Bez tego limity i lista urządzeń będą widzieć IP proxy zamiast IP użytkownika.
+
+## Wdrożenie na Railway
+
+Całe środowisko (API, MySQL, wolumen na zdjęcia) opisuje [`.railway/railway.ts`](.railway/railway.ts). To następca `railway.json`/`railway.toml`, których Railway przestaje czytać 1 stycznia 2027.
+
+> **E-maile wymagają planu Pro.** Na planach Free, Trial i Hobby Railway blokuje SMTP, więc kody OTP nie dojdą.
+
+Pierwsze wdrożenie (kod musi być już na `main` w GitHubie, a Railway mieć dostęp do repozytorium):
+
+```sh
+npm i -g @railway/cli
+npm install --prefix .railway
+railway login
+railway init                 # nowy, pusty projekt
+railway config plan          # podgląd zmian
+railway config apply         # tworzy usługi
+railway domain --service api # publiczny adres
+```
+
+Pierwszy start API nie powiedzie się, dopóki w panelu Railway (usługa `api` → Variables) nie ma zmiennych: `EMAIL_SMTP`, `EMAIL_PORT`, `EMAIL_NAME`, `EMAIL_PASSWORD`, `EMAIL_WITH_AUTO_VERIFY`, `GOOGLE_CLIENT_IDS`, `GORKA_CLIENT_ID`, `GORKA_CLIENT_SECRET`. Po ich ustawieniu wdróż usługę ponownie. Resztę ustawia plik, a `JWT_SECRET` i `OTP_SECRET` losuje Railway. W panelu GorkaAPI dodaj callback `https://<domena>/api/auth/gorkaapi/callback`.
+
+- Push na `main` wdraża kod. Zmiany w `railway.ts` wymagają `railway config apply`.
+- Plik opisuje całe środowisko: zasób albo zmienna, której w nim nie ma, zostanie usunięta. Zawsze przejrzyj `railway config plan`.
+- `init_db.py` przed każdym wdrożeniem ładuje `schema.sql` do pustej bazy, a gdy brakuje części tabel, zatrzymuje wdrożenie. Migracje uruchamia się ręcznie.
+- Usługa musi mieć jedną instancję (limiter i czat są w pamięci procesu), a przez wolumen każde wdrożenie to krótka przerwa.
 
 ## Struktura projektu
 
@@ -273,7 +299,57 @@ Pierwsze logowanie zakłada konto automatycznie, a e-mail od razu jest oznaczony
 | 200 | [Para tokenów](#przepływ-tokenów) |
 | 401 | `Nieprawidłowy token Google` |
 | 403 | `Twoje konto zostało zbanowane` |
-| 409 | `Konto z tym adresem email już istnieje. Zaloguj się dotychczasową metodą.` (konto z hasłem i zweryfikowanym mailem) |
+| 409 | `Konto z tym adresem email już istnieje. Zaloguj się dotychczasową metodą i podepnij konto Google w ustawieniach.` (konto ze zweryfikowanym mailem, do którego nie podpięto tego konta Google) |
+
+### Podpięte konta (ustawienia)
+
+Te endpointy działają w dowolnym [stanie konta](#stan-konta). Odpiąć można tylko Google. GorkaAPI celowo nie, bo jednym kontem szkolnym dałoby się wtedy zweryfikować wiele kont. Po podpięciu nowego konta (Google lub GorkaAPI) właściciel dostaje maila.
+
+#### `GET /api/auth/linked-accounts` 🔒
+
+Zawsze zwraca wszystkie możliwe konta, także niepodpięte:
+
+```json
+{
+  "has_password": true,
+  "accounts": [
+    { "provider": "google", "is_linked": true, "can_unlink": true, "email": "jan@gmail.com", "linked_at": "2026-12-22T10:00:00" },
+    { "provider": "gorkaapi", "is_linked": false, "can_unlink": false, "email": null, "linked_at": null }
+  ]
+}
+```
+
+`email` to adres u dostawcy: może różnić się od maila konta, a dla GorkaAPI może być `null` mimo podpięcia. O podpięciu decyduje `is_linked`, a przycisk „Odepnij” pokazuj tylko przy `can_unlink`.
+
+Podpinanie:
+
+- `google`: `POST /api/auth/google/link` (niżej),
+- `gorkaapi`: `POST /api/auth/gorkaapi/verify`, a po powrocie z przeglądarki `POST /api/auth/gorkaapi/verify/complete` ([GorkaAPI](#gorkaapi)). Konto `unverified` staje się przy tym `verified`.
+
+#### `POST /api/auth/google/link` 🔒
+
+```json
+{ "id_token": "<ID token z Google Sign-In>" }
+```
+
+Podpina konto Google do konta z nagłówka `Authorization`. Nie zmienia stanu konta. Ponowne podpięcie tego samego konta też zwraca 200.
+
+| Status | Odpowiedź |
+|---|---|
+| 200 | `{"message": "Konto Google zostało podpięte"}` |
+| 400 | `INVALID_GOOGLE_TOKEN` |
+| 409 | `GOOGLE_ALREADY_USED`: to konto Google jest przypisane do innego konta |
+| 409 | `GOOGLE_OTHER_LINKED`: do tego konta przypisano już inne konto Google |
+
+#### `DELETE /api/auth/google/link` 🔒
+
+Odpina konto Google i wylogowuje pozostałe urządzenia. Bieżąca sesja zostaje.
+
+| Status | Odpowiedź |
+|---|---|
+| 200 | `{"message": "Konto Google zostało odpięte. Pozostałe urządzenia zostały wylogowane."}` |
+| 404 | `GOOGLE_NOT_LINKED`: do konta nie jest podpięte Google |
+| 409 | `LAST_LOGIN_METHOD`: to jedyny sposób logowania, najpierw trzeba ustawić hasło przez reset hasła |
 
 ### GorkaAPI
 

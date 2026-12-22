@@ -39,7 +39,7 @@ from functools import lru_cache
 from urllib.parse import quote, urlencode
 
 import requests  # type: ignore
-from fastapi import HTTPException, status  # type: ignore
+from fastapi import BackgroundTasks, HTTPException, status  # type: ignore
 from fastapi.responses import HTMLResponse, RedirectResponse  # type: ignore
 from mysql.connector.errors import IntegrityError  # type: ignore
 from pydantic import BaseModel, Field  # type: ignore
@@ -47,6 +47,7 @@ from pydantic import BaseModel, Field  # type: ignore
 import config
 import db
 from auth.session import create_session
+from message.email import account_linked_email
 
 ISSUER = "https://gorkaapi.pl"  # jedyny adres wpisany na sztywno, bez końcowego "/"
 PROVIDER = "gorkaapi"           # oauth_accounts.provider (i OAUTH_PROVIDER w .env)
@@ -379,7 +380,7 @@ def _conflict(code: str, message: str):
     return HTTPException(status_code=status.HTTP_409_CONFLICT, detail={"code": code, "message": message})
 
 
-def complete_verify(user_id: str, data: GorkaVerifyComplete) -> dict:
+def complete_verify(user_id: str, data: GorkaVerifyComplete, background_task: BackgroundTasks) -> dict:
     """POST /verify/complete (Bearer): przypina konto GorkaAPI do konta z Bearera.
 
     Tylko do tego konta: niczego nie szukamy ani nie zakładamy po mailu.
@@ -405,8 +406,8 @@ def complete_verify(user_id: str, data: GorkaVerifyComplete) -> dict:
 
     try:
         with db.cursor(transaction=True) as cursor:
-            cursor.execute("SELECT state FROM users WHERE id = %s FOR UPDATE", (user_id,))
-            (state,) = cursor.fetchone()
+            cursor.execute("SELECT state, email FROM users WHERE id = %s FOR UPDATE", (user_id,))
+            (state, account_email) = cursor.fetchone()
 
             cursor.execute(
                 "SELECT user_id, provider_user_id FROM oauth_accounts "
@@ -436,6 +437,11 @@ def complete_verify(user_id: str, data: GorkaVerifyComplete) -> dict:
         # Równolegle ktoś przypiął to samo konto GorkaAPI.
         raise _conflict("GORKAAPI_ALREADY_USED", "To konto GorkaAPI jest już przypisane do innego konta.")
 
+    if not links:
+        background_task.add_task(
+            account_linked_email, account_email, "GorkaAPI", email,
+            "zresetuj hasło i skontaktuj się z administratorem, żeby usunąć to powiązanie.",
+        )
     if state == "uncreated_account":
         message = "Konto GorkaAPI przypisane. Konto zostanie zweryfikowane po założeniu profilu."
     else:

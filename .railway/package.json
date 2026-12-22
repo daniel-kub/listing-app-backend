@@ -1,0 +1,8 @@
+{
+  "name": "listing-app-railway",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "railway": "^3.26.0"
+  }
+}

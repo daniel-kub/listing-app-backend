@@ -20,6 +20,7 @@ PUBLIC = {
 ANY_STATE = {
     "/api/auth/logout", "/api/auth/logout/device", "/api/auth/change-password",
     "/api/auth/gorkaapi/verify", "/api/auth/gorkaapi/verify/complete",
+    "/api/auth/linked-accounts", "/api/auth/google/link",
     "/api/user/class", "/api/user/profile", "/api/user/profile/avatar",
 }
 

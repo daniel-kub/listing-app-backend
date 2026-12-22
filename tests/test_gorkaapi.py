@@ -208,3 +208,12 @@ def test_verify_before_profile(client, gorka, make_user):
     assert complete(user, verify_code(client, user)).json()["state"] == "uncreated_account"
     body = {"username": "uczen", "first_name": "Jan", "last_name": "Nowak", "class_id": 1}
     assert user.post("/api/user/profile", json=body).json()["state"] == "verified"
+
+
+def test_verify_sends_one_email_to_account_owner(client, gorka, make_user, outbox):
+    user = make_user("unverified")
+    complete(user, verify_code(client, user))
+    complete(user, verify_code(client, user))  # już podpięte
+    [mail] = outbox
+    assert mail.to == user.email
+    assert "GorkaAPI (uczen@example.com)" in mail.text

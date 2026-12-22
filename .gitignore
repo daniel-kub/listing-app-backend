@@ -5,3 +5,4 @@ __pycache__
 *.pyc
 uploads/
 jev-cron.log
+node_modules/

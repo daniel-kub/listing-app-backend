@@ -52,6 +52,16 @@ def account_created_email(to: str):
     _send(to, title, text, _render_html(title, intro, footer, preview=title))
 
 
+def account_linked_email(to: str, provider_name: str, provider_email: str | None, what_to_do: str):
+    """Ostrzeżenie dla właściciela: nowe konto zewnętrzne pozwala się logować na jego konto."""
+    title = f"Podpięto konto {provider_name}"
+    account = f"konto {provider_name} ({provider_email})" if provider_email else f"konto {provider_name}"
+    intro = f"Do Twojego konta w {APP_NAME} podpięto {account}. Od teraz można się nim logować."
+    footer = f"Jeśli to Ty, nie musisz nic robić. Jeśli nie, {what_to_do}"
+    text = f"{title}\n\n{intro}\n\n{footer}\n\n— Zespół {APP_NAME}\n"
+    _send(to, title, text, _render_html(title, intro, footer, preview=title))
+
+
 def _send_code_email(to: str, *, subject: str, title: str, intro: str, code: str,
                      ttl_minutes: int, footer: str):
     validity = f"Kod jest ważny przez {ttl_minutes} minut."
