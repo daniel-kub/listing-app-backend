@@ -2,21 +2,37 @@ import asyncio
 from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI  # type: ignore
+from fastapi.staticfiles import StaticFiles  # type: ignore
 
+import config
 from auth.router import router as auth_router
+from listing.images import LISTING_IMAGES_DIR, LISTING_IMAGES_URL
+from listing.router import router as listing_router
 from maintenance import cleanup_loop
 from user.router import router as user_router
+from verification.cron import accept_waiting, verification_loop
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    task = asyncio.create_task(cleanup_loop())
+    tasks = [asyncio.create_task(cleanup_loop())]
+    if config.AI_VERIFICATION_MODE:
+        tasks.append(asyncio.create_task(verification_loop()))
+    else:
+        await asyncio.to_thread(accept_waiting)
     yield
-    task.cancel()
-    with suppress(asyncio.CancelledError):
-        await task
+    for task in tasks:
+        task.cancel()
+    for task in tasks:
+        with suppress(asyncio.CancelledError):
+            await task
 
 
 app = FastAPI(lifespan=lifespan)
 app.include_router(auth_router)
 app.include_router(user_router)
+app.include_router(listing_router)
+
+# Zdjęcia ogłoszeń (WebP). Na produkcji lepiej serwować ten katalog bezpośrednio z nginx.
+LISTING_IMAGES_DIR.mkdir(parents=True, exist_ok=True)
+app.mount(LISTING_IMAGES_URL, StaticFiles(directory=LISTING_IMAGES_DIR), name="listing_images")

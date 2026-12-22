@@ -49,3 +49,17 @@ GORKA_CLIENT_SECRET = _required("GORKA_CLIENT_SECRET")
 GORKA_REDIRECT_URI = _required("GORKA_REDIRECT_URI")
 # Dozwolone deep linki aplikacji (dokładne dopasowanie), np. listingapp://auth
 GORKA_APP_REDIRECTS = [v.strip() for v in _required("GORKA_APP_REDIRECTS").split(",") if v.strip()]
+
+# Katalog na przesłane pliki (zdjęcia ogłoszeń w podkatalogu listings/).
+UPLOAD_DIR = _required("UPLOAD_DIR")
+
+def _bool(name: str) -> bool:
+    value = _required(name).strip().lower()
+    if value not in ("true", "false"):
+        raise RuntimeError(f"{name} musi mieć wartość true albo false")
+    return value == "true"
+
+
+# true = nowe ogłoszenia czekają na weryfikację przez JEV (verification/cron.py),
+# false = są od razu zaakceptowane.
+AI_VERIFICATION_MODE = _bool("AI_VERIFICATION_MODE")

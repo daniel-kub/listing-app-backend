@@ -1,3 +1,6 @@
+-- Dane startowe mają polskie znaki: klient mysql nie może zgadywać kodowania.
+SET NAMES utf8mb4;
+
 
 CREATE TABLE users (
     id                 CHAR(36)     NOT NULL DEFAULT (UUID()),
@@ -138,11 +141,22 @@ CREATE TABLE listings (
     price        DECIMAL(12,2) NOT NULL,            -- DECIMAL, nie FLOAT (brak błędów zaokrągleń)
     category_id  INT UNSIGNED  NOT NULL,
     description  TEXT          NULL,
+    -- Weryfikacja przez AI (JEV), gdy AI_VERIFICATION_MODE=true: nowe ogłoszenie ma `pending`,
+    -- verification/cron.py przestawia na `processing`, a JEV na `accepted` albo `rejected`.
+    -- Przy AI_VERIFICATION_MODE=false ogłoszenie od razu dostaje `accepted`.
+    -- Publicznie pokazujemy tylko `accepted`.
+    verification_status       ENUM('pending', 'processing', 'accepted', 'rejected')
+                                            NOT NULL DEFAULT 'pending',
+    verification_note         VARCHAR(500)  NULL,  -- uzasadnienie od JEV (np. powód odrzucenia)
+    verification_attempts     TINYINT UNSIGNED NOT NULL DEFAULT 0, -- ile razy cron próbował
+    verification_started_at   DATETIME(3)   NULL,  -- kiedy cron wziął ogłoszenie
+    verification_finished_at  DATETIME(3)   NULL,  -- kiedy JEV wydał decyzję
     created_at   DATETIME(3)   NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     updated_at   DATETIME(3)   NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
     PRIMARY KEY (id),
     KEY idx_listings_user (user_id),
     KEY idx_listings_category (category_id),
+    KEY idx_listings_verification (verification_status, created_at),
     CONSTRAINT chk_listings_price CHECK (price >= 0),
     CONSTRAINT fk_listings_user     FOREIGN KEY (user_id)     REFERENCES users(id)      ON DELETE CASCADE,
     CONSTRAINT fk_listings_category FOREIGN KEY (category_id) REFERENCES categories(id) ON DELETE RESTRICT
@@ -184,6 +198,18 @@ CREATE TABLE listing_filters (
     CONSTRAINT fk_listing_filters_filter  FOREIGN KEY (filter_id)  REFERENCES filters(id)  ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- Które filtry są dostępne w danej kategorii. Podkategorie dziedziczą filtry przodków,
+-- więc wystarczy przypiąć filtr do najwyższej kategorii, której dotyczy.
+-- Filtry ogłoszenia są opcjonalne: listing_filters może nie mieć żadnego wiersza.
+CREATE TABLE category_filters (
+    category_id  INT UNSIGNED NOT NULL,
+    filter_id    INT UNSIGNED NOT NULL,
+    PRIMARY KEY (category_id, filter_id),
+    KEY idx_category_filters_filter (filter_id),
+    CONSTRAINT fk_category_filters_category FOREIGN KEY (category_id) REFERENCES categories(id) ON DELETE CASCADE,
+    CONSTRAINT fk_category_filters_filter   FOREIGN KEY (filter_id)   REFERENCES filters(id)    ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- Dane startowe: klasy 1–4 (A, B, C, T) oraz 5T.
 INSERT INTO classes (name) VALUES
     ('1A'), ('1B'), ('1C'), ('1T'),
@@ -191,3 +217,49 @@ INSERT INTO classes (name) VALUES
     ('3A'), ('3B'), ('3C'), ('3T'),
     ('4A'), ('4B'), ('4C'), ('4T'),
     ('5T');
+
+-- Dane startowe: kategorie. Ogłoszenie można dodać tylko w kategorii bez podkategorii (liściu).
+INSERT INTO categories (id, name, parent_id) VALUES
+    (1,  'Książki i podręczniki', NULL),
+    (2,  'Elektronika', NULL),
+    (3,  'Przybory szkolne', NULL),
+    (4,  'Ubrania', NULL),
+    (5,  'Sport i rekreacja', NULL),
+    (6,  'Korepetycje i usługi', NULL),
+    (7,  'Inne', NULL),
+    (8,  'Podręczniki', 1),
+    (9,  'Lektury', 1),
+    (10, 'Zbiory zadań i repetytoria', 1),
+    (11, 'Telefony', 2),
+    (12, 'Komputery i laptopy', 2),
+    (13, 'Kalkulatory', 2),
+    (14, 'Akcesoria elektroniczne', 2),
+    (15, 'Zeszyty i papier', 3),
+    (16, 'Przybory do pisania i rysowania', 3),
+    (17, 'Plecaki i piórniki', 3),
+    (18, 'Odzież', 4),
+    (19, 'Obuwie', 4),
+    (20, 'Odzież sportowa', 4);
+
+-- Dane startowe: filtry. Typy w definition: select (wartość z options), range (liczba
+-- w granicach min/max), boolean (true/false) — sprawdza je listing/create.py.
+INSERT INTO filters (id, name, definition) VALUES
+    (1, 'Stan',      '{"type": "select", "options": ["nowy", "jak nowy", "używany", "uszkodzony"]}'),
+    (2, 'Klasa',     '{"type": "select", "options": ["1", "2", "3", "4", "5"]}'),
+    (3, 'Przedmiot', '{"type": "select", "options": ["polski", "matematyka", "angielski", "niemiecki", "historia", "WOS", "biologia", "chemia", "fizyka", "geografia", "informatyka", "przedmioty zawodowe", "inny"]}'),
+    (4, 'Poziom',    '{"type": "select", "options": ["podstawowy", "rozszerzony"]}'),
+    (5, 'Rozmiar',   '{"type": "select", "options": ["XS", "S", "M", "L", "XL", "XXL"]}'),
+    (6, 'Rozmiar buta', '{"type": "range", "unit": "EU", "min": 20, "max": 50}'),
+    (7, 'Z notatkami', '{"type": "boolean"}');
+
+INSERT INTO category_filters (category_id, filter_id) VALUES
+    -- Stan: wszystko poza usługami (dziedziczone przez podkategorie)
+    (1, 1), (2, 1), (3, 1), (4, 1), (5, 1), (7, 1),
+    -- Podręczniki i zbiory zadań
+    (8, 2), (8, 3), (8, 4), (8, 7),
+    (10, 2), (10, 3), (10, 4), (10, 7),
+    -- Korepetycje
+    (6, 3), (6, 4),
+    -- Ubrania
+    (18, 5), (20, 5),
+    (19, 6);
