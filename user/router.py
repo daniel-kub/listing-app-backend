@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, UploadFile, status  # typ
 
 from auth.session import get_current_session, get_current_user
 from user.avatar import remove_avatar, set_avatar
+from user.blocks import block_user, blocked_users, unblock_user
 from user.me import me, my_devices, public_profile
 from user.profile import CreateProfileData, create_profile, list_classes
 
@@ -44,9 +45,24 @@ def delete_avatar(user=Depends(get_current_session)):
     remove_avatar(user["user_id"])
 
 
-@router.get("/{user_id}", dependencies=[Depends(get_current_user)])
-def user_profile(user_id: str):
-    profile = public_profile(user_id)
+@router.get("/blocked")
+def blocked_endpoint(user=Depends(get_current_user)):
+    return blocked_users(user["user_id"])
+
+
+@router.put("/{user_id}/block", status_code=status.HTTP_204_NO_CONTENT)
+def block_endpoint(user_id: str, user=Depends(get_current_user)):
+    block_user(user["user_id"], user_id)
+
+
+@router.delete("/{user_id}/block", status_code=status.HTTP_204_NO_CONTENT)
+def unblock_endpoint(user_id: str, user=Depends(get_current_user)):
+    unblock_user(user["user_id"], user_id)
+
+
+@router.get("/{user_id}")
+def user_profile(user_id: str, user=Depends(get_current_user)):
+    profile = public_profile(user_id, user["user_id"])
     if profile is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Nie znaleziono użytkownika")
     return profile

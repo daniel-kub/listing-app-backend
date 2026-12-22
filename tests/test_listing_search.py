@@ -99,5 +99,5 @@ def test_item_shape(search, user, make_user, make_listing, sql):
     for name, position in (("drugie.webp", 1), ("glowne.webp", 0)):
         sql("INSERT INTO listing_images (listing_id, file_name, position) VALUES (%s, %s, %s)", (listing_id, name, position))
     [item] = search().json()["items"]
-    assert item.keys() == {"id", "name", "price", "main_image", "status", "is_mine", "is_favorite", "created_at"}
+    assert item.keys() == {"id", "name", "price", "main_image", "status", "is_mine", "is_favorite", "created_at", "author"}
     assert item["main_image"] == "/media/listings/glowne.webp" and item["is_mine"] is False

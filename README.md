@@ -20,6 +20,9 @@ Obecnie gotowy jest moduł kont użytkowników: rejestracja z weryfikacją e-mai
   - [Reset hasła](#reset-hasła)
   - [Stan konta](#stan-konta)
   - [Użytkownik](#użytkownik)
+  - [Czat](#czat)
+  - [Blokowanie i zgłaszanie](#blokowanie-i-zgłaszanie)
+  - [Panel administracyjny](#panel-administracyjny)
   - [Limity](#limity)
 - [Baza danych](#baza-danych)
 
@@ -141,6 +144,18 @@ user/
   router.py        # endpointy /api/user/*
   me.py            # dane użytkownika i lista urządzeń
   profile.py       # lista klas i zakładanie profilu
+chat/
+  router.py        # endpointy /api/chat/* i WebSocket
+  conversations.py # rozmowy i wiadomości
+  hub.py           # połączenia WebSocket
+admin/
+  router.py        # endpointy /api/admin/*
+  users.py         # tworzenie, weryfikacja, bany
+  listings.py      # moderacja ogłoszeń
+  reports.py       # zgłoszenia
+  catalog.py       # kategorie i filtry
+  stats.py         # liczniki
+report/            # POST /api/report
 message/email.py   # wysyłka maili
 schema.sql         # schemat bazy
 ```
@@ -432,13 +447,90 @@ Lista sesji użytkownika, od ostatnio używanej:
 
 #### `GET /api/user/{user_id}` 🔒
 
-Publiczny profil innego użytkownika, bez adresu e-mail:
+Publiczny profil innego użytkownika, bez adresu e-mail, imienia i nazwiska. Jego ogłoszenia zwraca `GET /api/listing?user_id={user_id}`:
 
 ```json
-{ "id": "6f1c…", "created_at": "2026-11-02T09:15:00.000000" }
+{
+  "id": "6f1c…",
+  "created_at": "2026-11-02T09:15:00.000000",
+  "username": "jan.nowak",
+  "class_name": "1A",
+  "avatar_url": null,
+  "is_blocked": false
+}
 ```
 
 Gdy użytkownik nie istnieje albo jest zbanowany, zwraca 404 `Nie znaleziono użytkownika`.
+
+### Czat
+
+Rozmowa kupującego z autorem ogłoszenia, jedna na parę (ogłoszenie, kupujący). Wysyłanie i pobieranie idzie przez REST, a WebSocket `/api/chat/ws` tylko powiadamia o nowych wiadomościach i odczytaniu. Pełny opis endpointów, zdarzeń i kodów zamknięcia, razem z instrukcją dla frontendu: [`chat/prompt.md`](chat/prompt.md).
+
+- Rozmowę widzą tylko jej dwie strony. Administrator widzi ją wyłącznie po zgłoszeniu przez uczestnika i tylko do chwili zgłoszenia.
+- Po wylogowaniu, banie albo utracie weryfikacji gniazdo nie dostaje już zdarzeń i jest zamykane.
+- Rejestr połączeń jest w pamięci procesu: **przy kilku workerach powiadomienia na żywo nie dotrą do wszystkich** (wiadomości i tak są w bazie). Wtedy potrzebny jest np. Redis.
+- Reverse proxy musi przepuszczać WebSocket (w nginx nagłówki `Upgrade` i `Connection`).
+
+### Blokowanie i zgłaszanie
+
+| Endpoint | Opis |
+|---|---|
+| `PUT` / `DELETE /api/user/{id}/block` 🔒 | Zablokowanie i odblokowanie, 204. Po blokadzie żadna ze stron nie napisze do drugiej; ogłoszenia pozostają widoczne |
+| `GET /api/user/blocked` 🔒 | Zablokowane osoby: `[{id, username, avatar_url, blocked_at}]` |
+| `POST /api/report` 🔒 | Zgłoszenie do administracji, 201 |
+
+Zgłoszenie zawiera dokładnie jedno z `user_id`, `listing_id`, `conversation_id` oraz `reason` (`spam`, `scam`, `harassment`, `inappropriate`, `other`) i opcjonalny `description` (do 1000 znaków, wymagany przy `other`). Błędy: 404 dla rzeczy niewidocznych dla zgłaszającego, 409 `CANNOT_REPORT_SELF` i `ALREADY_REPORTED`, 429 `TOO_MANY_REPORTS` (10 na godzinę).
+
+### Panel administracyjny
+
+Wszystkie endpointy `/api/admin/*` poza logowaniem wymagają konta w stanie `admin` (🔒). Inne konta dostają **403** `NOT_ADMIN`. Stan jest sprawdzany w bazie przy każdym żądaniu, więc odebranie roli działa od razu. Token odświeża się i unieważnia tak samo jak w aplikacji: `POST /api/auth/session_token` i `DELETE /api/auth/logout`.
+
+Pierwszego administratora ustawia się ręcznie w bazie (konto musi mieć hasło, można je ustawić przez reset hasła):
+
+```sql
+UPDATE users SET state = 'admin' WHERE email = 'admin@example.com';
+```
+
+| Endpoint | Opis |
+|---|---|
+| `POST /api/admin/login` | Body, limity i odpowiedzi jak w `POST /api/auth/login`, dodatkowo 403 `NOT_ADMIN` przy poprawnym haśle do zwykłego konta |
+| `GET /api/admin/stats` | Liczba użytkowników według stanu, zbanowanych i ogłoszeń według statusu |
+| `GET /api/admin/users` | Lista; parametry `q` (mail, nick, imię, nazwisko), `state`, `banned`, `limit`, `offset` |
+| `POST /api/admin/users` | Nowe konto z profilem: `email`, `username`, `first_name`, `last_name`, opcjonalnie `class_id` i `state` (domyślnie `verified`) |
+| `GET /api/admin/users/{id}` | Szczegóły, przypięte konta OAuth, liczba ogłoszeń i aktywnych sesji |
+| `PUT /api/admin/users/{id}/state` | `{"state": "verified" \| "unverified" \| "admin"}`: weryfikacja, jej cofnięcie, nadanie i odebranie roli |
+| `PUT` / `DELETE /api/admin/users/{id}/ban` | Ban (wylogowuje wszystkie urządzenia) i jego zdjęcie, 204 |
+| `DELETE /api/admin/users/{id}/sessions` | Wylogowanie ze wszystkich urządzeń, 204 |
+| `GET /api/admin/listings` | Ogłoszenia w każdym statusie; parametry `status`, `user_id`, `q`, `sort` (`newest` / `oldest`), `limit`, `offset` |
+| `GET /api/admin/listings/{id}` | Szczegóły z autorem, zdjęciami, filtrami i notatką z weryfikacji |
+| `PUT /api/admin/listings/{id}/verdict` | `{"status": "accepted" \| "rejected", "note": "…", "updated_at": "…"}`, w każdym statusie; `note` jest wymagane przy odrzuceniu |
+| `DELETE /api/admin/listings/{id}` | Usuwa ogłoszenie ze zdjęciami, 204 |
+| `GET /api/admin/reports` | Zgłoszenia; parametry `status` (`open` / `resolved` / `dismissed`), `target_type` (`user` / `listing` / `conversation`), `user_id` (zgłoszona osoba), `sort` (`newest` / `oldest`), `limit`, `offset` |
+| `GET /api/admin/reports/{id}` | Jedno zgłoszenie |
+| `GET /api/admin/reports/{id}/messages` | Wiadomości zgłoszonej rozmowy, tylko do chwili zgłoszenia; `limit`, `before` |
+| `PUT /api/admin/reports/{id}/status` | `{"status": "resolved" \| "dismissed" \| "open", "note": "…"}` |
+| `GET` / `POST /api/admin/categories` | Płaska lista; nowa kategoria: `name`, opcjonalnie `parent_id` i `filter_ids` |
+| `PATCH` / `DELETE /api/admin/categories/{id}` | Zmiana nazwy (`{"name"}`), usunięcie pustej kategorii bez podkategorii |
+| `PUT /api/admin/categories/{id}/filters` | `{"filter_ids": […]}` zastępuje własne filtry kategorii; `?force=true` |
+| `GET` / `POST /api/admin/filters` | Lista; nowy filtr: `name`, `definition` |
+| `PATCH` / `DELETE /api/admin/filters/{id}` | Zmiana `name` i/lub `definition`, usunięcie; `?force=true` |
+
+- Listy zwracają `{"items": […], "next_offset": 20}`; `next_offset` to `null` na ostatniej stronie.
+- **Nowe konto nie ma hasła.** Użytkownik dostaje maila z instrukcją i ustawia je przez [reset hasła](#reset-hasła), co potwierdza też adres.
+- **`updated_at` w decyzji** trzeba przepisać bez zmian ze szczegółów ogłoszenia. Jeśli ogłoszenie zmieniło się w międzyczasie, odpowiedź to 409 `LISTING_CHANGED`.
+- **Definicja filtra** to `{"type": "select", "options": ["S", "M"]}`, `{"type": "range", "unit": "cm", "min": 0, "max": 100}` (wszystko poza `type` opcjonalne) albo `{"type": "boolean"}`. Podkategorie dziedziczą filtry.
+- **`FILTER_IN_USE`**: zmiana skasowałaby wartości filtrów w `listing_count` ogłoszeniach. Nic się nie zmienia, dopóki żądanie nie zostanie powtórzone z `?force=true`.
+- Decyzja administratora ma pierwszeństwo przed trwającą weryfikacją AI. Edycja ogłoszenia przez autora zaczyna weryfikację od nowa, także po odrzuceniu.
+
+| Status | Kod błędu |
+|---|---|
+| 404 | `USER_NOT_FOUND`, `LISTING_NOT_FOUND`, `REPORT_NOT_FOUND`, `CATEGORY_NOT_FOUND`, `FILTER_NOT_FOUND` |
+| 409 | `EMAIL_TAKEN`, `USERNAME_TAKEN`, `LISTING_CHANGED`, `CATEGORY_EXISTS`, `FILTER_EXISTS`, `FILTER_IN_USE` |
+| 409 | `CATEGORY_HAS_LISTINGS`: kategorii z ogłoszeniami nie można usunąć ani dodać do niej podkategorii; `CATEGORY_HAS_CHILDREN`: najpierw usuń podkategorie |
+| 409 | `NOT_A_CONVERSATION`: zgłoszenie nie dotyczy rozmowy |
+| 409 | `PROFILE_NOT_CREATED`: nie można zmienić stanu konta bez profilu |
+| 409 | `CANNOT_MODIFY_SELF`: nie można zbanować siebie ani zmienić własnego stanu |
+| 422 | `CLASS_NOT_FOUND` albo błędne dane |
 
 ### Limity
 
@@ -466,6 +558,15 @@ Schemat jest w [`schema.sql`](schema.sql). Wszystkie identyfikatory to UUID, a w
 | `otp_codes` | Hashe kodów OTP z celem (`register`, `reset_password`), licznikiem prób i datą ważności |
 | `sessions` | Sesje urządzeń: hash bieżącego i poprzedniego refresh tokenu, opis urządzenia, IP, daty |
 | `classes`, `profiles` | Klasy i profile użytkowników (1:1 z `users`) |
+| `conversations`, `messages` | Czat: rozmowy (z ostatnio przeczytaną wiadomością każdej strony) i wiadomości |
+| `user_blocks`, `reports` | Blokady między użytkownikami i zgłoszenia do administracji |
 | `categories`, `listings`, `listing_images`, `filters`, `listing_filters` | Ogłoszenia (w przygotowaniu) |
 
-Schemat w Dockerze importuje się tylko przy pierwszym utworzeniu wolumenu. Zmiany w `schema.sql` trzeba wprowadzić ręcznie albo odtworzyć wolumen poleceniem `docker compose -f db-docker/docker-compose.yml down -v`, które **kasuje dane**.
+Schemat w Dockerze importuje się tylko przy pierwszym utworzeniu wolumenu. Zmiany z [`db-docker/migrations/`](db-docker/migrations) wprowadza się w istniejącej bazie ręcznie, w tej kolejności:
+
+```sh
+docker exec -i db-docker-mysql-1 mysql -uapp -ppassword listing_app < db-docker/migrations/2026-12-22-chat.sql
+docker exec -i db-docker-mysql-1 mysql -uapp -ppassword listing_app < db-docker/migrations/2026-12-22-reports.sql
+```
+
+Można też odtworzyć wolumen poleceniem `docker compose -f db-docker/docker-compose.yml down -v`, które **kasuje dane**.

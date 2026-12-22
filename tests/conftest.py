@@ -20,10 +20,11 @@ import pytest
 from mysql.connector import pooling
 
 TEST_DB = "listing_app_test"
-TEST_PORT = 3307
+# Inny port = osobna baza, np. gdy na 3307 działa już coś innego (testy kasują dane!).
+TEST_PORT = int(os.environ.get("TEST_DB_PORT", 3307))
 AUTO_VERIFY_DOMAIN = "szkola.example.com"
 _COMPOSE = [
-    "docker", "compose", "-f",
+    "docker", "compose", "-p", "listing-app-test" if TEST_PORT == 3307 else f"listing-app-test-{TEST_PORT}", "-f",
     str(Path(__file__).parent.parent / "db-docker" / "docker-compose.test.yml"),
 ]
 _UPLOADS = tempfile.mkdtemp(prefix="listing-app-test-")
@@ -92,13 +93,16 @@ def _clean_state():
     import db
     from auth import change_password, login
     from auth.gorkaapi import _oidc
+    from chat import conversations
+    from report import create as report_create
 
     with db.cursor() as cursor:
         cursor.execute("SELECT DATABASE()")
         assert cursor.fetchone()[0] == TEST_DB
         cursor.execute("DELETE FROM users")  # reszta znika kaskadowo
         cursor.execute("DELETE FROM oauth_login_requests")
-    for limiter in (login._ip_limiter, login._failure_limiter, change_password._failure_limiter):
+    for limiter in (login._ip_limiter, login._failure_limiter, change_password._failure_limiter,
+                    conversations._message_limiter, conversations._conversation_limiter, report_create._limiter):
         limiter._hits.clear()
     _oidc.cache_clear()
     for path in Path(_UPLOADS).rglob("*"):

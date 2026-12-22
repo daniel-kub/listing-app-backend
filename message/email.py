@@ -42,6 +42,16 @@ def reset_password_email(to: str, code: str, ttl_minutes: int):
     )
 
 
+def account_created_email(to: str):
+    """Konto założone przez administratora: bez hasła, właściciel ustawia je przez reset hasła."""
+    title = "Twoje konto jest gotowe"
+    intro = (f"Administrator założył dla Ciebie konto w {APP_NAME}. Aby ustawić hasło, otwórz aplikację, "
+             "wybierz reset hasła i podaj ten adres e-mail. Wyślemy Ci kod potwierdzający.")
+    footer = "Jeśli nie spodziewałeś(-aś) się tego konta, po prostu zignoruj tę wiadomość."
+    text = f"{title}\n\n{intro}\n\n{footer}\n\n— Zespół {APP_NAME}\n"
+    _send(to, title, text, _render_html(title, intro, footer, preview=title))
+
+
 def _send_code_email(to: str, *, subject: str, title: str, intro: str, code: str,
                      ttl_minutes: int, footer: str):
     validity = f"Kod jest ważny przez {ttl_minutes} minut."
@@ -50,6 +60,19 @@ def _send_code_email(to: str, *, subject: str, title: str, intro: str, code: str
 
 
 def _render_code_html(title: str, intro: str, code: str, validity: str, footer: str) -> str:
+    e = html.escape
+    block = f"""
+      <tr><td align="center" style="padding:24px 32px;">
+        <div style="display:inline-block;padding:16px 20px 16px 28px;background:#eef2ff;border:1px solid #c7d2fe;
+                    border-radius:10px;font-family:'SFMono-Regular',Menlo,Consolas,monospace;
+                    font-size:32px;font-weight:700;letter-spacing:8px;color:{_ACCENT};">{e(code)}</div>
+        <p style="margin:12px 0 0;font-family:{_FONT};font-size:13px;color:{_MUTED};">{e(validity)}</p>
+      </td></tr>"""
+    return _render_html(title, intro, footer, preview=f"{title} — kod: {code}", block=block)
+
+
+def _render_html(title: str, intro: str, footer: str, *, preview: str, block: str = "") -> str:
+    """`block` to gotowy HTML wstawiany między wstęp a stopkę; reszta argumentów to zwykły tekst."""
     e = html.escape
     return f"""<!DOCTYPE html>
 <html lang="pl">
@@ -61,7 +84,7 @@ def _render_code_html(title: str, intro: str, code: str, validity: str, footer: 
 </head>
 <body style="margin:0;padding:0;background:#f3f4f6;">
 <!-- tekst podglądu na liście wiadomości -->
-<div style="display:none;max-height:0;overflow:hidden;opacity:0;">{e(title)} — kod: {e(code)}</div>
+<div style="display:none;max-height:0;overflow:hidden;opacity:0;">{e(preview)}</div>
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:#f3f4f6;">
   <tr><td align="center" style="padding:32px 16px;">
     <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0"
@@ -74,13 +97,7 @@ def _render_code_html(title: str, intro: str, code: str, validity: str, footer: 
       <tr><td style="padding:32px 32px 8px;font-family:{_FONT};color:{_TEXT};">
         <h1 style="margin:0 0 16px;font-size:22px;line-height:1.3;font-weight:700;">{e(title)}</h1>
         <p style="margin:0;font-size:15px;line-height:1.6;color:{_TEXT};">{e(intro)}</p>
-      </td></tr>
-      <tr><td align="center" style="padding:24px 32px;">
-        <div style="display:inline-block;padding:16px 20px 16px 28px;background:#eef2ff;border:1px solid #c7d2fe;
-                    border-radius:10px;font-family:'SFMono-Regular',Menlo,Consolas,monospace;
-                    font-size:32px;font-weight:700;letter-spacing:8px;color:{_ACCENT};">{e(code)}</div>
-        <p style="margin:12px 0 0;font-family:{_FONT};font-size:13px;color:{_MUTED};">{e(validity)}</p>
-      </td></tr>
+      </td></tr>{block}
       <tr><td style="padding:8px 32px 32px;font-family:{_FONT};">
         <p style="margin:0;padding-top:20px;border-top:1px solid #e5e7eb;font-size:13px;
                   line-height:1.6;color:{_MUTED};">{e(footer)}</p>

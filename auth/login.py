@@ -4,7 +4,7 @@ from pydantic import BaseModel  # type: ignore
 import db
 from auth.passwords import verify_password
 from auth.rate_limit import SlidingWindowLimiter
-from auth.session import create_session
+from auth.session import create_session, not_admin
 
 # Wszystkie próby logowania z jednego IP (chroni przed masowym zgadywaniem haseł).
 _ip_limiter = SlidingWindowLimiter(limit=30, window_seconds=60)
@@ -28,7 +28,7 @@ def _too_many(retry_after: int):
     )
 
 
-def login(data: LoginData, user_agent: str | None, ip: str | None):
+def login(data: LoginData, user_agent: str | None, ip: str | None, *, require_admin: bool = False):
     failure_key = f"{data.email.lower()}|{ip}"
     retry_after = max(_ip_limiter.retry_after(str(ip)), _failure_limiter.retry_after(failure_key))
     if retry_after:
@@ -37,12 +37,12 @@ def login(data: LoginData, user_agent: str | None, ip: str | None):
 
     with db.cursor() as cursor:
         cursor.execute(
-            "SELECT id, password_hash, is_active, is_banned FROM users WHERE email = %s",
+            "SELECT id, password_hash, is_active, is_banned, state FROM users WHERE email = %s",
             (data.email,),
         )
         row = cursor.fetchone()
 
-    user_id, password_hash, is_active, is_banned = row if row else (None, None, None, None)
+    user_id, password_hash, is_active, is_banned, state = row if row else (None,) * 5
 
     # Hasło sprawdzamy przed czymkolwiek innym: bez poprawnego hasła odpowiedź
     # nie może zdradzać, czy konto istnieje, jest zbanowane albo działa przez Google.
@@ -60,6 +60,8 @@ def login(data: LoginData, user_agent: str | None, ip: str | None):
     # is_active = 1 dopiero po potwierdzeniu adresu e-mail.
     if not is_active:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Wymagana weryfikacja emaila")
+    if require_admin and state != "admin":
+        raise not_admin()
 
     return create_session(
         user_id, user_agent, ip,

@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field, StringConstraints, field_validator, model
 
 import config
 import db
+from listing.browse import pop_author
 from listing.create import _allowed_filters, _check_category, _check_filters
 from listing.images import delete_images, image_url
 
@@ -59,8 +60,9 @@ def _listing_details(cursor, listing_id: str, user_id: str):
     cursor.execute(
         "SELECT l.id, l.name, l.price, l.category_id, l.description, "
         "  l.verification_status AS status, (l.user_id = %s) AS is_mine, l.created_at, l.updated_at, "
+        "  l.user_id AS author_id, p.username, p.avatar_file_name, "
         "  EXISTS (SELECT 1 FROM listing_favorites f WHERE f.listing_id = l.id AND f.user_id = %s) AS is_favorite "
-        "FROM listings l JOIN users u ON u.id = l.user_id "
+        "FROM listings l JOIN users u ON u.id = l.user_id LEFT JOIN profiles p ON p.id = l.user_id "
         "WHERE l.id = %s AND ((l.verification_status = 'accepted' AND u.is_banned = 0) OR l.user_id = %s)",
         (user_id, user_id, listing_id, user_id),
     )
@@ -77,10 +79,12 @@ def _listing_details(cursor, listing_id: str, user_id: str):
         (listing_id,),
     )
     images = [{"url": image_url(row["file_name"]), "position": row["position"]} for row in cursor.fetchall()]
+    author = pop_author(listing)
     return {
         **listing,
+        "author": author,
         "is_mine": bool(listing["is_mine"]),
-        "is_favorite": bool(listing["is_favorite"]),
+        "is_favorite": bool(listing["is_favorite"]) and not listing["is_mine"],
         "filters": filters,
         "images": images,
     }

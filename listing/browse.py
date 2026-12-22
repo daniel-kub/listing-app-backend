@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field, Json, StringConstraints  # type: ignore
 import db
 from listing.create import _invalid, _is_number
 from listing.images import image_url
+from user.avatar import avatar_url
 
 MAX_PAGE_SIZE = 100
 
@@ -27,6 +28,7 @@ class ListingQuery(BaseModel):
     offset: int = Field(default=0, ge=0, le=1_000_000)
     mine: bool = False
     favorites: bool = False  # tylko polubione
+    user_id: str | None = None  # ogłoszenia jednej osoby (ekran profilu)
     q: Annotated[str, StringConstraints(strip_whitespace=True, max_length=100)] | None = None
     category_id: int | None = Field(default=None, gt=0)  # razem z podkategoriami
     price_min: Price | None = None
@@ -35,6 +37,15 @@ class ListingQuery(BaseModel):
     # range {"min": 38, "max": 42} (wystarczy jedno) albo liczba, boolean true/false.
     filters: Json[dict[int, Any]] | None = None
     sort: Literal["newest", "price_asc", "price_desc"] = "newest"
+
+
+def pop_author(row: dict) -> dict:
+    """Publiczne dane autora z kolumn author_id, username i avatar_file_name."""
+    return {
+        "id": row.pop("author_id"),
+        "username": row.pop("username"),
+        "avatar_url": avatar_url(row.pop("avatar_file_name")),
+    }
 
 
 def _text_conditions(text: str) -> tuple[list[str], list]:
@@ -128,9 +139,16 @@ def list_listings(user_id: str, query: ListingQuery):
         else "((l.verification_status = 'accepted' AND u.is_banned = 0) OR l.user_id = %s)"
     ]
     params: list = [user_id]
+    if query.user_id is not None:
+        conditions.append("l.user_id = %s")
+        params.append(query.user_id)
     if query.favorites:
-        conditions.append("EXISTS (SELECT 1 FROM listing_favorites f WHERE f.listing_id = l.id AND f.user_id = %s)")
-        params.append(user_id)
+        # Własne odpadają: dawniej dało się je polubić i takie wiersze mogą być w bazie.
+        conditions.append(
+            "l.user_id <> %s AND EXISTS "
+            "(SELECT 1 FROM listing_favorites f WHERE f.listing_id = l.id AND f.user_id = %s)"
+        )
+        params += [user_id, user_id]
     if query.price_min is not None:
         conditions.append("l.price >= %s")
         params.append(query.price_min)
@@ -155,10 +173,11 @@ def list_listings(user_id: str, query: ListingQuery):
         cursor.execute(
             "SELECT l.id, l.name, l.price, l.verification_status AS status, "
             "  (l.user_id = %s) AS is_mine, l.created_at, "
+            "  l.user_id AS author_id, p.username, p.avatar_file_name, "
             "  EXISTS (SELECT 1 FROM listing_favorites f WHERE f.listing_id = l.id AND f.user_id = %s) AS is_favorite, "
             "  (SELECT i.file_name FROM listing_images i WHERE i.listing_id = l.id "
             "   ORDER BY i.position LIMIT 1) AS main_image "
-            "FROM listings l JOIN users u ON u.id = l.user_id "
+            "FROM listings l JOIN users u ON u.id = l.user_id LEFT JOIN profiles p ON p.id = l.user_id "
             f"WHERE {' AND '.join(conditions)} "
             f"ORDER BY {_SORT[query.sort]} LIMIT %s OFFSET %s",
             (user_id, user_id, *params, limit + 1, offset),  # +1: czy jest następna strona
@@ -175,8 +194,9 @@ def list_listings(user_id: str, query: ListingQuery):
                 "main_image": image_url(row["main_image"]),
                 "status": row["status"],
                 "is_mine": bool(row["is_mine"]),
-                "is_favorite": bool(row["is_favorite"]),
+                "is_favorite": bool(row["is_favorite"]) and not row["is_mine"],
                 "created_at": row["created_at"],
+                "author": pop_author(row),
             }
             for row in rows[:limit]
         ],

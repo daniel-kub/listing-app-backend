@@ -86,7 +86,7 @@ def test_me_without_profile(user):
 def test_public_profile_hides_private_data(user, make_user, sql):
     other = make_user()
     response = user.get(f"/api/user/{other.id}")
-    assert response.json().keys() == {"id", "created_at", "avatar_url"}
+    assert response.json().keys() == {"id", "created_at", "username", "class_name", "avatar_url", "is_blocked"}
     sql("UPDATE users SET is_banned = 1 WHERE id = %s", (other.id,))
     assert user.get(f"/api/user/{other.id}").status_code == 404
     assert user.get("/api/user/nieznany").status_code == 404

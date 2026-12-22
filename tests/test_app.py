@@ -14,6 +14,7 @@ PUBLIC = {
     "/api/auth/login", "/api/auth/google", "/api/auth/gorkaapi/login", "/api/auth/gorkaapi/callback",
     "/api/auth/gorkaapi/token", "/api/auth/register", "/api/auth/verify-email", "/api/auth/register/new-otp",
     "/api/auth/reset-password", "/api/auth/reset-password/verify", "/api/auth/session_token",
+    "/api/admin/login",
 }
 # Dostępne po zalogowaniu w każdym stanie konta.
 ANY_STATE = {

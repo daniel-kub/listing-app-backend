@@ -43,13 +43,18 @@ def my_devices(user):
     ]
 
 
-def public_profile(user_id: str):
-    """Dane widoczne dla innych użytkowników: bez maila, sesji i flag konta."""
+def public_profile(user_id: str, viewer_id: str):
+    """Dane widoczne dla innych użytkowników: bez maila, imienia i nazwiska, sesji i flag konta."""
     with db.cursor(dictionary=True) as cursor:
         cursor.execute(
-            "SELECT u.id, u.created_at, p.avatar_file_name FROM users u "
-            "LEFT JOIN profiles p ON p.id = u.id "
+            "SELECT u.id, u.created_at, p.username, c.name AS class_name, p.avatar_file_name, "
+            "EXISTS (SELECT 1 FROM user_blocks b WHERE b.blocker_id = %s AND b.blocked_id = u.id) AS is_blocked "
+            "FROM users u LEFT JOIN profiles p ON p.id = u.id "
+            "LEFT JOIN classes c ON c.id = p.class_id "
             "WHERE u.id = %s AND u.is_active = 1 AND u.is_banned = 0",
-            (user_id,),
+            (viewer_id, user_id),
         )
-        return _with_avatar_url(cursor.fetchone())
+        profile = _with_avatar_url(cursor.fetchone())
+    if profile is not None:
+        profile["is_blocked"] = bool(profile["is_blocked"])  # czy ja go zablokowałem
+    return profile

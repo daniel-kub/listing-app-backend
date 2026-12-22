@@ -71,3 +71,17 @@ def test_parallel_likes(user, make_user, make_listing, sql):
     with ThreadPoolExecutor(4) as pool:
         assert set(pool.map(lambda _: user.put(url(listing_id)).status_code, range(8))) == {204}
     assert len(sql("SELECT * FROM listing_favorites")) == 1
+
+
+def test_own_listing_cannot_be_liked(user, make_user, make_listing, sql):
+    own, other = make_listing(user), make_listing(make_user())
+    for listing_id in (own, make_listing(user, status="pending")):
+        response = user.put(url(listing_id))
+        assert (response.status_code, error_code(response)) == (409, "OWN_LISTING")
+    # Stare polubienie własnego ogłoszenia, sprzed blokady.
+    sql("INSERT INTO listing_favorites (user_id, listing_id) VALUES (%s, %s)", (user.id, own))
+    user.put(url(other))
+    assert favorites(user) == [other]
+    assert user.get(f"/api/listing/{own}").json()["is_favorite"] is False
+    assert {i["id"]: i["is_favorite"] for i in user.get("/api/listing").json()["items"]}[own] is False
+    assert user.delete(url(own)).status_code == 204

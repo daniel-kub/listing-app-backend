@@ -207,3 +207,18 @@ def get_current_user(creds=Depends(bearer)):
             detail=_STATE_ERRORS.get(state, _STATE_ERRORS["unverified"]),
         )
     return user
+
+
+def not_admin():
+    return HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail={"code": "NOT_ADMIN", "message": "To konto nie ma uprawnień administratora."},
+    )
+
+
+def get_current_admin(creds=Depends(bearer)):
+    """Zalogowany administrator. Stan jest czytany z bazy, więc odebranie roli działa od razu."""
+    user, state = _authenticate(creds)
+    if state != "admin":
+        raise not_admin()
+    return user
