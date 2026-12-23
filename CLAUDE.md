@@ -40,7 +40,7 @@ All config lives in `config.py`, which calls `load_dotenv()` and reads every var
 
 ## Deployment (Railway)
 
-`.railway/railway.ts` (Infrastructure as Code, SDK in `.railway/package.json`; `railway.json`/`.toml` are deprecated) defines the `api` service, MySQL and the `/data` volume. It is applied only by `railway config apply`; a push to `main` deploys code. The file owns the environment: a new variable in `config.py` must also be added there (`preserve()` for values set in the dashboard), and anything left out is deleted. Keep one replica (in-memory limiter and chat hub). `init_db.py` runs as pre-deploy (no volume there): loads `schema.sql` into an empty DB, fails when some tables are missing; migrations are manual.
+`.railway/railway.ts` (Infrastructure as Code, SDK in `.railway/package.json`; `railway.json`/`.toml` are deprecated) defines the `listing-app-backend` service, `MySQL` and the `/data` volume. It is applied only by `railway config apply`; a push to `main` deploys code. The file owns the environment: a new variable in `config.py` must also be added there (`preserve()` for values set in the dashboard), and anything left out is deleted — resource names must match the existing Railway ones, otherwise `apply` replaces them (database included). Always review `railway config plan` first. Keep one replica (in-memory limiter and chat hub). `init_db.py` runs as pre-deploy (no volume there): loads `schema.sql` into an empty DB, fails when some tables are missing; migrations are manual.
 
 ## Architecture
 

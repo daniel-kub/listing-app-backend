@@ -186,10 +186,10 @@ railway login
 railway init                 # nowy, pusty projekt
 railway config plan          # podgląd zmian
 railway config apply         # tworzy usługi
-railway domain --service api # publiczny adres
+railway domain --service listing-app-backend # publiczny adres
 ```
 
-1. W panelu Railway (usługa `api` → Variables) ustaw `EMAIL_SMTP`, `EMAIL_PORT`, `EMAIL_NAME`, `EMAIL_PASSWORD`, `EMAIL_WITH_AUTO_VERIFY`, `GOOGLE_CLIENT_IDS`, `GORKA_CLIENT_ID` i `GORKA_CLIENT_SECRET`. Bez nich pierwszy start się nie powiedzie.
+1. W panelu Railway (usługa `listing-app-backend` → Variables) ustaw `EMAIL_SMTP`, `EMAIL_PORT`, `EMAIL_NAME`, `EMAIL_PASSWORD`, `EMAIL_WITH_AUTO_VERIFY`, `GOOGLE_CLIENT_IDS`, `GORKA_CLIENT_ID` i `GORKA_CLIENT_SECRET`. Bez nich pierwszy start się nie powiedzie.
 2. Opcjonalnie dodaj `FCM_SERVICE_ACCOUNT` (treść pliku JSON, bez apostrofów).
 3. W panelu GorkaAPI dodaj produkcyjny callback.
 4. Wdróż usługę ponownie i otwórz `https://<domena>/docs`.

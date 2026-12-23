@@ -6,10 +6,10 @@ import { defineRailway, github, mysql, preserve, project, service, volume } from
 const REGION = "europe-west4-drams3a"; // Amsterdam
 
 export default defineRailway(() => {
-  const db = mysql("mysql", { region: REGION });
+  const db = mysql("MySQL", { region: REGION });
   const uploads = volume("uploads", { region: REGION });
 
-  const api = service("api", {
+  const api = service("listing-app-backend", {
     source: github("daniel-kub/listing-app-backend", { branch: "main" }),
     build: { builder: "RAILPACK" },
     // Pusta baza dostaje schema.sql; niepełna (brak migracji) zatrzymuje wdrożenie.
