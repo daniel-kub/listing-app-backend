@@ -39,7 +39,7 @@ os.environ.update(
     GORKA_CLIENT_ID="gorka-id", GORKA_CLIENT_SECRET="gorka-secret",
     GORKA_REDIRECT_URI="http://localhost:8000/api/auth/gorkaapi/callback",
     GORKA_APP_REDIRECTS="listingapp://auth",
-    UPLOAD_DIR=_UPLOADS, AI_VERIFICATION_MODE="true",
+    UPLOAD_DIR=_UPLOADS, AI_VERIFICATION_MODE="true", ANTHROPIC_API_KEY="test-key", FCM_SERVICE_ACCOUNT="",
 )
 
 # Tani bcrypt, żeby testy były szybkie.
@@ -102,7 +102,8 @@ def _clean_state():
         cursor.execute("DELETE FROM users")  # reszta znika kaskadowo
         cursor.execute("DELETE FROM oauth_login_requests")
     for limiter in (login._ip_limiter, login._failure_limiter, change_password._failure_limiter,
-                    conversations._message_limiter, conversations._conversation_limiter, report_create._limiter):
+                    conversations._message_limiter, conversations._conversation_limiter,
+                    conversations._image_limiter, report_create._limiter):
         limiter._hits.clear()
     _oidc.cache_clear()
     for path in Path(_UPLOADS).rglob("*"):

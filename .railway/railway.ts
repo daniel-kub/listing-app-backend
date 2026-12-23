@@ -51,6 +51,8 @@ export default defineRailway(() => {
       GOOGLE_CLIENT_IDS: preserve(),
       GORKA_CLIENT_ID: preserve(),
       GORKA_CLIENT_SECRET: preserve(),
+      ANTHROPIC_API_KEY: preserve(), // wymagany tylko przy AI_VERIFICATION_MODE=true
+      FCM_SERVICE_ACCOUNT: preserve(), // opcjonalne: powiadomienia push
     },
   });
 

@@ -1,4 +1,4 @@
-"""Weryfikacja oczekujących ogłoszeń przez JEV.
+"""Weryfikacja oczekujących ogłoszeń przez JEV (Claude, patrz verification/jev.py).
 
 Normalnie działa w tle procesu FastAPI (`verification_loop`, startowane w lifespan w main.py,
 gdy AI_VERIFICATION_MODE=true). Można też uruchamiać osobno, np. z crona co minutę:
@@ -9,6 +9,7 @@ Każde ogłoszenie jest najpierw „zajmowane” (`pending` → `processing`, FO
 więc nakładające się uruchomienia crona nie zweryfikują tego samego ogłoszenia dwa razy.
 Ogłoszenie, które utknęło w `processing` (np. proces padł), wraca do kolejki po
 STALE_MINUTES; po MAX_ATTEMPTS nieudanych próbach zostaje w `pending` do ręcznego sprawdzenia.
+Awaria samego Claude API nie zużywa prób: przebieg się kończy, a ogłoszenie czeka na następny.
 """
 import json
 import logging
@@ -23,7 +24,7 @@ from mysql.connector.errors import DatabaseError  # type: ignore
 import config
 import db
 from listing.images import LISTING_IMAGES_DIR
-from verification.jev import verify_listing
+from verification.jev import VerifierUnavailable, verify_listing
 
 log = logging.getLogger("verification.cron")
 
@@ -116,13 +117,14 @@ def _finish(listing_id: str, status: str, note: str | None):
         )
 
 
-def _release(listing_id: str):
-    """Błąd JEV-a: ogłoszenie wraca do kolejki (licznik prób już zwiększony)."""
+def _release(listing_id: str, *, count_attempt: bool = True):
+    """Błąd JEV-a: ogłoszenie wraca do kolejki. Licznik prób zwiększyło już zajęcie ogłoszenia."""
     with db.cursor() as cursor:
         cursor.execute(
-            "UPDATE listings SET verification_status = 'pending' "
-            "WHERE id = %s AND verification_status = 'processing'",
-            (listing_id,),
+            "UPDATE listings SET verification_status = 'pending', "
+            "verification_attempts = verification_attempts - %s "
+            "WHERE id = %s AND verification_status = 'processing' AND verification_attempts > 0",
+            (0 if count_attempt else 1, listing_id),
         )
 
 
@@ -136,6 +138,10 @@ def run(stop: threading.Event | None = None) -> int:
             break
         try:
             verdict = verify_listing(_load_listing(listing_id))
+        except VerifierUnavailable as exc:
+            log.error("Claude API niedostępne (%s), ogłoszenia czekają na następny przebieg", exc)
+            _release(listing_id, count_attempt=False)
+            break
         except Exception:
             log.exception("JEV nie zweryfikował ogłoszenia %s", listing_id)
             _release(listing_id)

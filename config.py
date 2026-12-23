@@ -2,6 +2,7 @@
 
 Każdy moduł bierze ustawienia stąd, więc kolejność importów nie ma znaczenia.
 """
+import json
 import os
 
 from dotenv import load_dotenv  # type: ignore
@@ -63,3 +64,24 @@ def _bool(name: str) -> bool:
 # true = nowe ogłoszenia czekają na weryfikację przez JEV (verification/cron.py),
 # false = są od razu zaakceptowane.
 AI_VERIFICATION_MODE = _bool("AI_VERIFICATION_MODE")
+# Klucz Claude API dla verification/jev.py; potrzebny tylko przy włączonej weryfikacji.
+ANTHROPIC_API_KEY = _required("ANTHROPIC_API_KEY") if AI_VERIFICATION_MODE else None
+
+
+def _service_account(name: str) -> dict | None:
+    value = os.environ.get(name)
+    if not value:
+        return None
+    try:
+        account = json.loads(value)
+        valid = all(account[key] for key in ("project_id", "client_email", "private_key", "token_uri"))
+    except (ValueError, KeyError, TypeError):
+        valid = False
+    if not valid:
+        # Bez wartości w komunikacie: to klucz prywatny.
+        raise RuntimeError(f"{name} musi zawierać cały plik JSON klucza konta usługi Firebase")
+    return account
+
+
+# Opcjonalne: klucz konta usługi Firebase (treść pliku JSON). Puste = bez powiadomień push.
+FCM_SERVICE_ACCOUNT = _service_account("FCM_SERVICE_ACCOUNT")

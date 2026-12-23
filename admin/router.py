@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request, status  # type: ignore
+from fastapi import APIRouter, BackgroundTasks, Depends, Path, Query, Request, status  # type: ignore
 
 from admin.catalog import (
     CategoryFiltersData,
@@ -50,6 +50,7 @@ from admin.users import (
 )
 from auth.login import LoginData, login
 from auth.session import get_current_admin
+from chat.images import reported_image
 
 # Logowanie jest na osobnym routerze, żeby każdy nowy endpoint w `_protected`
 # automatycznie wymagał admina.
@@ -135,6 +136,11 @@ def report_endpoint(report_id: str):
 @_protected.get("/reports/{report_id}/messages")
 def report_messages_endpoint(report_id: str, query: Annotated[ReportMessageQuery, Query()]):
     return report_messages(report_id, query)
+
+
+@_protected.get("/reports/{report_id}/messages/{message_id}/image")
+def report_image_endpoint(report_id: str, message_id: Annotated[int, Path(gt=0, lt=2**63)]):
+    return reported_image(report_id, message_id)
 
 
 @_protected.put("/reports/{report_id}/status")

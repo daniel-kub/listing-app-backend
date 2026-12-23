@@ -1,14 +1,16 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, WebSocket, status  # type: ignore
+from fastapi import APIRouter, Depends, File, Form, Path, Query, UploadFile, WebSocket, status  # type: ignore
 
 from auth.session import get_current_user
 from chat.conversations import (
     ConversationQuery,
+    ImageMessage,
     MessageQuery,
     NewMessage,
     ReadData,
     StartConversation,
+    StartImageConversation,
     get_conversation,
     list_conversations,
     list_messages,
@@ -18,6 +20,7 @@ from chat.conversations import (
     unread_count,
 )
 from chat.hub import serve
+from chat.images import message_image
 
 router = APIRouter(prefix="/api/chat", tags=["chat"])
 
@@ -36,6 +39,15 @@ def conversations_endpoint(query: Annotated[ConversationQuery, Query()], user=De
 @router.post("", status_code=status.HTTP_201_CREATED)
 def start_endpoint(data: StartConversation, user=Depends(get_current_user)):
     return start_conversation(user["user_id"], data)
+
+
+# Zdjęcia osobno, jako multipart. Zwykłe `def`: kompresja jest CPU-bound, FastAPI uruchomi ją w puli wątków.
+@router.post("/image", status_code=status.HTTP_201_CREATED)
+def start_with_image_endpoint(
+    data: Annotated[StartImageConversation, Form()], image: Annotated[UploadFile, File()],
+    user=Depends(get_current_user),
+):
+    return start_conversation(user["user_id"], data, image)
 
 
 # Przed `/{conversation_id}`: inaczej "unread" zostałoby wzięte za id rozmowy.
@@ -57,6 +69,21 @@ def messages_endpoint(conversation_id: str, query: Annotated[MessageQuery, Query
 @router.post("/{conversation_id}/messages", status_code=status.HTTP_201_CREATED)
 def send_endpoint(conversation_id: str, data: NewMessage, user=Depends(get_current_user)):
     return send_message(user["user_id"], conversation_id, data)
+
+
+@router.post("/{conversation_id}/messages/image", status_code=status.HTTP_201_CREATED)
+def send_image_endpoint(
+    conversation_id: str, data: Annotated[ImageMessage, Form()], image: Annotated[UploadFile, File()],
+    user=Depends(get_current_user),
+):
+    return send_message(user["user_id"], conversation_id, data, image)
+
+
+@router.get("/{conversation_id}/messages/{message_id}/image")
+def image_endpoint(
+    conversation_id: str, message_id: Annotated[int, Path(gt=0, lt=2**63)], user=Depends(get_current_user)
+):
+    return message_image(user["user_id"], conversation_id, message_id)
 
 
 @router.put("/{conversation_id}/read", status_code=status.HTTP_204_NO_CONTENT)

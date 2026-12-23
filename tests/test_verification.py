@@ -1,12 +1,17 @@
+import base64
+import json
 import threading
 import time
 from collections import Counter
+from decimal import Decimal
 
+import anthropic
+import httpx2
 import pytest
 
 from conftest import error_code
 from verification import cron, jev
-from verification.jev import Verdict
+from verification.jev import VerifierUnavailable, Verdict
 
 
 @pytest.fixture
@@ -38,9 +43,93 @@ def test_verdicts_and_data_passed_to_jev(user, make_listing, monkeypatch, status
     assert (seen[good]["category"], seen[good]["filters"]) == ("Obuwie", [{"name": "Stan", "value": "nowy"}])
 
 
-def test_stub_accepts(monkeypatch):
-    monkeypatch.setattr(jev, "THINKING_SECONDS", 0)
-    assert jev.verify_listing({}).accepted is True
+def fake_claude(monkeypatch, respond):
+    """Prawdziwe SDK, podmieniony tylko transport HTTP. Zwraca listę wysłanych żądań."""
+    requests = []
+
+    def handle(request):
+        requests.append(json.loads(request.content))
+        return respond(request)
+
+    client = anthropic.Anthropic(
+        api_key="test", max_retries=0, http_client=httpx2.Client(transport=httpx2.MockTransport(handle)),
+    )
+    monkeypatch.setattr(jev, "_client", lambda: client)
+    return requests
+
+
+def answer(text, stop_reason="end_turn"):
+    return lambda request: httpx2.Response(200, json={
+        "id": "msg_1", "type": "message", "role": "assistant", "model": jev.MODEL, "stop_reason": stop_reason,
+        "stop_sequence": None, "usage": {"input_tokens": 1, "output_tokens": 1},
+        "content": [{"type": "thinking", "thinking": "", "signature": "x"}, {"type": "text", "text": text}],
+    })
+
+
+@pytest.fixture
+def listing(tmp_path, image):
+    path = tmp_path / "a.webp"
+    path.write_bytes(image(fmt="WEBP"))
+    return {"id": "tajne-id", "user_id": "tajny-autor", "name": "Buty", "price": Decimal("10.50"),
+            "description": None, "category": "Obuwie", "filters": [{"name": "Stan", "value": "nowy"}],
+            "images": [str(path)]}
+
+
+def test_claude_request_and_answers(monkeypatch, listing):
+    requests = fake_claude(monkeypatch, answer('{"accepted": true, "note": "zbędna"}'))
+    assert jev.verify_listing(listing) == Verdict(True, None)
+    [request] = requests
+    assert request["model"] == "claude-haiku-5-5"
+    assert jev.TERMS_PATH.read_text(encoding="utf-8") in request["system"]
+    assert request["output_config"]["format"]["type"] == "json_schema"
+    assert request["output_config"]["effort"] == "medium"
+    [_, picture, text] = request["messages"][0]["content"]
+    assert base64.b64decode(picture["source"]["data"])[8:12] == b"WEBP"
+    assert "Buty" in text["text"] and "10.50" in text["text"] and "Obuwie" in text["text"]
+    assert "tajn" not in json.dumps(request["messages"])
+
+    fake_claude(monkeypatch, answer('{"accepted": false, "note": "Zasada 1: alkohol"}'))
+    assert jev.verify_listing(listing) == Verdict(False, "Zasada 1: alkohol")
+    fake_claude(monkeypatch, answer('{"accepted": false, "note": null}'))
+    assert jev.verify_listing(listing).note
+
+
+@pytest.mark.parametrize("text, stop_reason", [
+    ("", "refusal"), ('{"accepted": tr', "max_tokens"), ('{"accepted": true, "note": null}', "max_tokens"),
+])
+def test_no_clear_answer_is_never_an_acceptance(monkeypatch, listing, text, stop_reason):
+    fake_claude(monkeypatch, answer(text, stop_reason))
+    with pytest.raises(Exception) as error:
+        jev.verify_listing(listing)
+    assert not isinstance(error.value, VerifierUnavailable)
+
+
+@pytest.mark.parametrize("code, kind, unavailable", [
+    (401, "authentication_error", True), (402, "billing_error", True), (429, "rate_limit_error", True),
+    (529, "overloaded_error", True), (400, "billing_error", True), (400, "invalid_request_error", False),
+])
+def test_api_errors(monkeypatch, listing, code, kind, unavailable):
+    body = {"type": "error", "error": {"type": kind, "message": "x"}}
+    fake_claude(monkeypatch, lambda request: httpx2.Response(code, json=body))
+    with pytest.raises(VerifierUnavailable if unavailable else anthropic.BadRequestError):
+        jev.verify_listing(listing)
+
+
+def test_outage_does_not_use_up_attempts(user, make_listing, monkeypatch, status):
+    listings = [make_listing(user, status="pending") for _ in range(2)]
+    calls = []
+
+    def verify(listing):
+        calls.append(listing["id"])
+        raise VerifierUnavailable("HTTP 529")
+
+    judge(monkeypatch, verify)
+    for _ in range(5):
+        assert cron.run() == 0
+    assert len(calls) == 5  # przebieg kończy się na pierwszym błędzie
+    assert [status(i) for i in listings] == [("pending", None, 0)] * 2
+    judge(monkeypatch, lambda listing: Verdict(True))
+    assert cron.run() == 2
 
 
 def test_errors_are_retried_three_times(user, make_listing, monkeypatch, status):

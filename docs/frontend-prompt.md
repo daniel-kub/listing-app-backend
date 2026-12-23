@@ -1,4 +1,4 @@
-# Zadanie: profil autora, czat, blokowanie i zgłaszanie
+# Zadanie: profil autora, czat, blokowanie, zgłaszanie i usuwanie konta
 
 Rozbuduj istniejącą aplikację mobilną (React Native) z ogłoszeniami szkolnymi. Backend jest gotowy i **nie wolno go zmieniać**. Nie wymyślaj endpointów ani pól; jeśli czegoś brakuje, wypisz to na końcu.
 
@@ -14,6 +14,7 @@ Rozbuduj istniejącą aplikację mobilną (React Native) z ogłoszeniami szkolny
 | 2 | Profil autora i jego ogłoszenia |
 | 3 | Czat: kroki A i B (bez WebSocketa), potem C (na żywo) |
 | 4 | Blokowanie i zgłaszanie (krok D) |
+| 5 | Usuwanie konta |
 
 ## Zasady wspólne dla API
 
@@ -272,9 +273,23 @@ Podłączenie:
 - Gdy `can_send` to `false`, a `blocked_by_me` też `false`, napisz tylko „Nie możesz teraz pisać do tej osoby”. Nie sugeruj, że to blokada.
 - Po zablokowaniu lub odblokowaniu odśwież rozmowę, bo nie ma o tym zdarzenia w WebSockecie.
 
+## Etap 5: usuwanie konta
+
+Przycisk „Usuń konto” w ustawieniach, dostępny w każdym stanie konta.
+
+| Żądanie | Opis |
+|---|---|
+| `POST /api/auth/delete-account` | Bez body; wysyła 6-cyfrowy kod na mail konta → 200 `{"message"}` |
+| `POST /api/auth/delete-account/confirm` | `{"code": "123456"}` → 204, konto nie istnieje |
+
+- Najpierw ekran z ostrzeżeniem: znikną profil, ogłoszenia, zdjęcia i rozmowy (także u rozmówców) i nie da się tego cofnąć. Dopiero po potwierdzeniu wyślij kod.
+- Błędy: 400 `INVALID_CODE`, 409 `ADMIN_ACCOUNT`, 429 `TOO_MANY_CODES` (nagłówek `Retry-After`; wcześniejszy kod mógł już dojść, więc pozwól go wpisać).
+- Po 204 zatrzymaj WebSocket, usuń tokeny i cache i przejdź do logowania. Nie wywołuj wylogowania, bo sesja już nie istnieje.
+- Rozmówca może usunąć konto w trakcie: 404 na rozmowie, profilu i ogłoszeniu obsłuż komunikatem i odświeżeniem listy.
+
 ## Czego nie ma w API
 
-Zdjęć w czacie, „pisze…”, usuwania i edycji wiadomości, powiadomień push, powodu odrzucenia własnego ogłoszenia. Nie rób atrap. Przy zamkniętej aplikacji nic nie przyjdzie, wiadomości pojawią się po jej otwarciu.
+„Pisze…”, usuwania i edycji wiadomości, powodu odrzucenia własnego ogłoszenia. Nie rób atrap. Zdjęcia w czacie i powiadomienia push opisuje `chat/prompt.md`.
 
 ## Odbiór
 
@@ -288,6 +303,7 @@ Na dwóch urządzeniach z różnymi kontami sprawdź:
 - [ ] rozmowę po usunięciu ogłoszenia
 - [ ] blokadę widzianą z obu stron i odblokowanie
 - [ ] zgłoszenie osoby, ogłoszenia i rozmowy oraz ponowne zgłoszenie tego samego
+- [ ] usunięcie konta: zły kod, dobry kod, ponowna rejestracja na ten sam adres
 - [ ] dodanie ogłoszenia w nowej kategorii z nowym filtrem każdego typu
 
 Na końcu wypisz, co zrobiłeś, czego nie udało się sprawdzić i czego brakuje w API.

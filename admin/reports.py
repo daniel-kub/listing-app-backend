@@ -9,6 +9,7 @@ from fastapi import HTTPException, status  # type: ignore
 from pydantic import BaseModel, Field, StringConstraints  # type: ignore
 
 import db
+from chat.conversations import message_image_data
 
 MAX_PAGE_SIZE = 100
 
@@ -115,7 +116,9 @@ def report_messages(report_id: str, query: ReportMessageQuery):
         if report["conversation_id"] is None:
             raise _error(status.HTTP_409_CONFLICT, "NOT_A_CONVERSATION", "To zgłoszenie nie dotyczy rozmowy.")
         cursor.execute(
-            "SELECT m.id, m.body, m.created_at, m.sender_id, p.username FROM messages m "
+            "SELECT m.id, m.body, m.created_at, m.sender_id, p.username, "
+            "i.file_name AS image_file_name, i.width AS image_width, i.height AS image_height FROM messages m "
+            "LEFT JOIN message_images i ON i.message_id = m.id "
             "LEFT JOIN profiles p ON p.id = m.sender_id "
             "WHERE m.conversation_id = %s AND m.id <= %s AND m.id < %s ORDER BY m.id DESC LIMIT %s",
             (report["conversation_id"], report["last_message_id"], query.before or 2**63 - 1, query.limit + 1),
@@ -123,7 +126,9 @@ def report_messages(report_id: str, query: ReportMessageQuery):
         rows = cursor.fetchall()
     return {
         "items": [
-            {"id": row["id"], "body": row["body"], "created_at": row["created_at"],
+            {"id": row["id"], "body": row["body"],
+             "image": message_image_data(row, f"/api/admin/reports/{report_id}/messages/{row['id']}/image"),
+             "created_at": row["created_at"],
              "sender": {"id": row["sender_id"], "username": row["username"]}}
             for row in reversed(rows[:query.limit])
         ],

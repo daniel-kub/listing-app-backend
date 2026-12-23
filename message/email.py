@@ -42,6 +42,28 @@ def reset_password_email(to: str, code: str, ttl_minutes: int):
     )
 
 
+def delete_account_email(to: str, code: str, ttl_minutes: int):
+    _send_code_email(
+        to,
+        subject=f"Kod do usunięcia konta: {code}",
+        title="Usunięcie konta",
+        intro=f"Otrzymaliśmy prośbę o usunięcie Twojego konta w {APP_NAME}. Wpisz poniższy kod w aplikacji, "
+              "aby trwale usunąć konto razem z ogłoszeniami, zdjęciami i rozmowami. Tego nie da się cofnąć.",
+        code=code,
+        ttl_minutes=ttl_minutes,
+        footer="Jeśli to nie Ty, nie podawaj nikomu tego kodu i zmień hasło: ktoś może mieć dostęp do Twojego konta.",
+    )
+
+
+def account_deleted_email(to: str):
+    title = "Twoje konto zostało usunięte"
+    intro = (f"Twoje konto w {APP_NAME} zostało trwale usunięte razem z profilem, ogłoszeniami, "
+             "zdjęciami i rozmowami.")
+    footer = "Jeśli zechcesz wrócić, możesz w każdej chwili założyć nowe konto na ten sam adres."
+    text = f"{title}\n\n{intro}\n\n{footer}\n\n— Zespół {APP_NAME}\n"
+    _send(to, title, text, _render_html(title, intro, footer, preview=title))
+
+
 def account_created_email(to: str):
     """Konto założone przez administratora: bez hasła, właściciel ustawia je przez reset hasła."""
     title = "Twoje konto jest gotowe"

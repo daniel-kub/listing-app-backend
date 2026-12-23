@@ -209,6 +209,8 @@ Parametrów bez wartości nie wysyłaj wcale (`?state=` daje 422).
 - Szczegółów ogłoszenia nie podmieniaj po cichu w tle (`refetchOnWindowFocus: false`), żeby admin nie zatwierdził treści, której nie zauważył.
 - Backend sam sprawdza ogłoszenia przez AI, więc `pending` może po kilku sekundach zmienić status. Ogłoszenie `pending` z `verification_attempts >= 3` oznacz „Wymaga ręcznej decyzji”, bo AI już go nie sprawdzi.
 - Edycja ogłoszenia przez autora zaczyna weryfikację od nowa, także po odrzuceniu przez admina.
+- Przy odrzuceniu przez AI `verification_note` to notatka dla administratora: która zasada i co na to wskazuje. Autor jej nie widzi. Ogłoszenie w `pending` z trzema próbami czeka na decyzję człowieka.
+- Użytkownik może sam usunąć konto, także w trakcie przeglądania: znikają wtedy też jego ogłoszenia i zgłoszenia na niego, więc 404 pokaż jako „Już nie istnieje” i odśwież listę. Administrator nie usunie swojego konta, dopóki inny nie odbierze mu roli.
 
 ## 6a. Zgłoszenia
 
@@ -234,7 +236,8 @@ interface Report {
   has_messages: boolean;          // true = można obejrzeć zgłoszoną rozmowę
 }
 
-interface ReportMessage { id: number; body: string; created_at: string; sender: { id: string; username: string | null } }
+// `image.url` to ścieżka w API: pobieraj z nagłówkiem Authorization. `body` jest puste przy zdjęciu bez podpisu.
+interface ReportMessage { id: number; body: string; image: { url: string; width: number; height: number } | null; created_at: string; sender: { id: string; username: string | null } }
 ```
 
 | Metoda i ścieżka | Parametry / body | Odpowiedź |
@@ -242,6 +245,7 @@ interface ReportMessage { id: number; body: string; created_at: string; sender: 
 | `GET /api/admin/reports` | query: `status`, `target_type`, `user_id` (zgłoszona osoba), `sort` (`newest`/`oldest`), `limit`, `offset` | `Page<Report>` |
 | `GET /api/admin/reports/{id}` | | `Report` |
 | `GET /api/admin/reports/{id}/messages` | query: `limit` (domyślnie 50), `before` (id: starsze wiadomości) | `{items: ReportMessage[], has_more: boolean}`, od najstarszej |
+| `GET /api/admin/reports/{id}/messages/{message_id}/image` | | plik WebP |
 | `PUT /api/admin/reports/{id}/status` | `{"status": ReportStatus, "note"?: string}`; `note` do 1000 znaków, pominięte **czyści** notatkę | `Report` |
 
 Etykiety: `open` „Otwarte”, `resolved` „Rozwiązane”, `dismissed` „Odrzucone”; `spam` „Spam”, `scam` „Oszustwo”, `harassment` „Nękanie”, `inappropriate` „Nieodpowiednie treści”, `other` „Inne”; `user` „Osoba”, `listing` „Ogłoszenie”, `conversation` „Rozmowa”.

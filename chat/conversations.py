@@ -5,15 +5,17 @@ Rozmowę widzą tylko jej dwie strony; cudza albo nieistniejąca to 404 `CONVERS
 import uuid
 from typing import Annotated
 
-from fastapi import HTTPException, status  # type: ignore
+from fastapi import HTTPException, UploadFile, status  # type: ignore
 from mysql.connector.errors import IntegrityError  # type: ignore
 from pydantic import BaseModel, Field, StringConstraints, model_validator  # type: ignore
 
 import db
 from auth.rate_limit import SlidingWindowLimiter
 from chat.hub import publish
+from chat.images import discard_image, store_image
 from listing.images import image_url
 from listing.manage import _not_found as _listing_not_found
+from push.fcm import notify_message
 from user.avatar import avatar_url
 
 MAX_PAGE_SIZE = 100
@@ -21,6 +23,13 @@ MAX_PAGE_SIZE = 100
 _message_limiter = SlidingWindowLimiter(limit=30, window_seconds=60)
 # Nowe rozmowy osobno i ostrzej: chroni przed rozsyłaniem spamu do wszystkich autorów.
 _conversation_limiter = SlidingWindowLimiter(limit=20, window_seconds=60 * 60)
+# Zdjęcia zajmują dysk i procesor, więc mają dodatkowy limit.
+_image_limiter = SlidingWindowLimiter(limit=100, window_seconds=60 * 60)
+
+_MESSAGES = (
+    "SELECT m.*, i.file_name AS image_file_name, i.width AS image_width, i.height AS image_height "
+    "FROM messages m LEFT JOIN message_images i ON i.message_id = m.id "
+)
 
 
 class NewMessage(BaseModel):
@@ -29,6 +38,16 @@ class NewMessage(BaseModel):
 
 
 class StartConversation(NewMessage):
+    listing_id: str
+
+
+class ImageMessage(BaseModel):
+    """Pola formularza obok pliku `image`; podpis jest opcjonalny."""
+    body: Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)] = ""
+    client_id: uuid.UUID | None = None
+
+
+class StartImageConversation(ImageMessage):
     listing_id: str
 
 
@@ -72,12 +91,19 @@ def _check_limit(limiter: SlidingWindowLimiter, user_id: str):
     limiter.hit(user_id)
 
 
+def message_image_data(row: dict, url: str) -> dict | None:
+    if row["image_file_name"] is None:
+        return None
+    return {"url": url, "width": row["image_width"], "height": row["image_height"]}
+
+
 def _message(row: dict, user_id: str) -> dict:
     return {
         "id": row["id"],
         "conversation_id": row["conversation_id"],
         "client_id": row["client_id"],
         "body": row["body"],
+        "image": message_image_data(row, f"/api/chat/{row['conversation_id']}/messages/{row['id']}/image"),
         "is_mine": row["sender_id"] == user_id,
         "created_at": row["created_at"],
     }
@@ -113,12 +139,14 @@ def _conversations(user_id: str, condition: str, params: tuple, limit: int, offs
             "    AS main_image, "
             "  (SELECT COUNT(*) FROM messages u WHERE u.conversation_id = c.id AND u.sender_id <> %s "
             "    AND u.id > IF(c.buyer_id = %s, c.buyer_last_read_id, c.seller_last_read_id)) AS unread_count, "
-            "  m.id AS message_id, m.sender_id, m.client_id, m.body, m.created_at AS message_created_at "
+            "  m.id AS message_id, m.sender_id, m.client_id, m.body, m.created_at AS message_created_at, "
+            "  mi.file_name AS image_file_name, mi.width AS image_width, mi.height AS image_height "
             "FROM conversations c "
             "JOIN users o ON o.id = IF(c.buyer_id = %s, c.seller_id, c.buyer_id) "
             "LEFT JOIN profiles p ON p.id = o.id "
             "LEFT JOIN listings l ON l.id = c.listing_id "
             "JOIN messages m ON m.id = c.last_message_id "
+            "LEFT JOIN message_images mi ON mi.message_id = m.id "
             f"WHERE (c.buyer_id = %s OR c.seller_id = %s) {condition} "
             "ORDER BY c.last_message_id DESC LIMIT %s OFFSET %s",
             (*[user_id] * 11, *params, limit, offset),
@@ -190,9 +218,9 @@ def list_messages(user_id: str, conversation_id: str, query: MessageQuery):
     forward = query.after is not None
     condition, params = "", []
     if forward:
-        condition, params = "AND id > %s", [query.after]
+        condition, params = "AND m.id > %s", [query.after]
     elif query.before is not None:
-        condition, params = "AND id < %s", [query.before]
+        condition, params = "AND m.id < %s", [query.before]
     with db.cursor(dictionary=True) as cursor:
         cursor.execute(
             "SELECT 1 FROM conversations WHERE id = %s AND (buyer_id = %s OR seller_id = %s)",
@@ -201,8 +229,8 @@ def list_messages(user_id: str, conversation_id: str, query: MessageQuery):
         if cursor.fetchone() is None:
             raise _not_found()
         cursor.execute(
-            f"SELECT * FROM messages WHERE conversation_id = %s {condition} "
-            f"ORDER BY id {'ASC' if forward else 'DESC'} LIMIT %s",
+            f"{_MESSAGES} WHERE m.conversation_id = %s {condition} "
+            f"ORDER BY m.id {'ASC' if forward else 'DESC'} LIMIT %s",
             (conversation_id, *params, query.limit + 1),
         )
         rows = cursor.fetchall()
@@ -212,8 +240,28 @@ def list_messages(user_id: str, conversation_id: str, query: MessageQuery):
     return {"items": [_message(row, user_id) for row in page], "has_more": len(rows) > query.limit}
 
 
-def send_message(user_id: str, conversation_id: str, data: NewMessage):
+def send_message(
+    user_id: str, conversation_id: str, data: NewMessage | ImageMessage, upload: UploadFile | None = None
+):
     _check_limit(_message_limiter, user_id)
+    if upload is None:
+        return _save_message(user_id, conversation_id, data, None)[0]
+    _check_limit(_image_limiter, user_id)
+    image = store_image(upload)
+    created = False
+    try:
+        message, created = _save_message(user_id, conversation_id, data, image)
+    finally:
+        # Błąd albo ponowienie zapisanej już wiadomości: ten plik do niczego nie należy.
+        if not created:
+            discard_image(image)
+    return message
+
+
+def _save_message(
+    user_id: str, conversation_id: str, data: NewMessage | ImageMessage, image: dict | None
+) -> tuple[dict, bool]:
+    """Zwraca (wiadomość, czy powstała teraz)."""
     client_id = str(data.client_id) if data.client_id else None
     with db.cursor(transaction=True, dictionary=True) as cursor:
         # Blokada sprawia też, że id w rozmowie są zatwierdzane po kolei, więc `after` nic nie pominie.
@@ -224,7 +272,7 @@ def send_message(user_id: str, conversation_id: str, data: NewMessage):
         row = None
         if client_id is not None:
             cursor.execute(
-                "SELECT * FROM messages WHERE conversation_id = %s AND sender_id = %s AND client_id = %s",
+                f"{_MESSAGES} WHERE m.conversation_id = %s AND m.sender_id = %s AND m.client_id = %s",
                 (conversation_id, user_id, client_id),
             )
             row = cursor.fetchone()
@@ -251,20 +299,28 @@ def send_message(user_id: str, conversation_id: str, data: NewMessage):
                 (conversation_id, user_id, client_id, data.body),
             )
             message_id = cursor.lastrowid
+            if image is not None:
+                cursor.execute(
+                    "INSERT INTO message_images (message_id, file_name, width, height) VALUES (%s, %s, %s, %s)",
+                    (message_id, image["file_name"], image["width"], image["height"]),
+                )
             cursor.execute(
                 "UPDATE conversations SET last_message_id = %s WHERE id = %s", (message_id, conversation_id)
             )
-            cursor.execute("SELECT * FROM messages WHERE id = %s", (message_id,))
+            cursor.execute(f"{_MESSAGES} WHERE m.id = %s", (message_id,))
             row = cursor.fetchone()
             created = True
 
     # Dopiero po zatwierdzeniu: odbiorca może od razu pobrać wiadomość przez REST.
     if created:
         publish({uid: {"type": "message", "message": _message(row, uid)} for uid in (user_id, other_id)})
-    return _message(row, user_id)
+        notify_message(other_id, row)
+    return _message(row, user_id), created
 
 
-def start_conversation(user_id: str, data: StartConversation):
+def start_conversation(
+    user_id: str, data: StartConversation | StartImageConversation, upload: UploadFile | None = None
+):
     """Wiadomość do autora ogłoszenia; druga w tej samej sprawie trafia do istniejącej rozmowy."""
     with db.cursor(dictionary=True) as cursor:
         cursor.execute(
@@ -294,7 +350,7 @@ def start_conversation(user_id: str, data: StartConversation):
             conversation_id = _find(user_id, data.listing_id)
             if conversation_id is None:
                 raise _listing_not_found()
-    return send_message(user_id, conversation_id, data)
+    return send_message(user_id, conversation_id, data, upload)
 
 
 def _find(buyer_id: str, listing_id: str) -> str | None:

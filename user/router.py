@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, status  # type: ignore
 
 from auth.session import get_current_session, get_current_user
+from push.tokens import PushTokenData, remove_push_token, save_push_token
 from user.avatar import remove_avatar, set_avatar
 from user.blocks import block_user, blocked_users, unblock_user
 from user.me import me, my_devices, public_profile
@@ -43,6 +44,16 @@ def upload_avatar(image: UploadFile, user=Depends(get_current_session)):
 @router.delete("/profile/avatar", status_code=status.HTTP_204_NO_CONTENT)
 def delete_avatar(user=Depends(get_current_session)):
     remove_avatar(user["user_id"])
+
+
+@router.put("/push-token", status_code=status.HTTP_204_NO_CONTENT)
+def push_token_endpoint(data: PushTokenData, user=Depends(get_current_user)):
+    save_push_token(user["session_id"], data.token)
+
+
+@router.delete("/push-token", status_code=status.HTTP_204_NO_CONTENT)
+def remove_push_token_endpoint(user=Depends(get_current_user)):
+    remove_push_token(user["session_id"])
 
 
 @router.get("/blocked")

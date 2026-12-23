@@ -2,14 +2,19 @@
 
 Backend aplikacji z ogłoszeniami (marketplace), napisany w **FastAPI** z bazą **MySQL**.
 
-Obecnie gotowy jest moduł kont użytkowników: rejestracja z weryfikacją e-mail, logowanie hasłem, przez Google i przez GorkaAPI (konto szkolne), zakładanie profilu i weryfikacja tożsamości, reset hasła, sesje na wielu urządzeniach oraz zarządzanie urządzeniami. Moduł ogłoszeń jest w przygotowaniu.
+Obejmuje konta (hasło, Google, konto szkolne GorkaAPI), ogłoszenia ze zdjęciami, wyszukiwaniem i weryfikacją przez AI, czat na żywo, powiadomienia push, zgłoszenia i blokady oraz API panelu administracyjnego.
+
+| Dokument | Zawartość |
+|---|---|
+| [`setup.md`](setup.md) | Instalacja, konfiguracja, testy, wdrożenie |
+| [`future.md`](future.md) | Znane braki i plany, w tym iOS i web |
+| [`docs/frontend-prompt.md`](docs/frontend-prompt.md), [`chat/prompt.md`](chat/prompt.md), [`admin/prompt.md`](admin/prompt.md) | Kontrakt dla aplikacji mobilnej, czatu i panelu |
 
 ## Spis treści
 
 - [Stack](#stack)
 - [Najważniejsze rozwiązania](#najważniejsze-rozwiązania)
 - [Uruchomienie](#uruchomienie)
-- [Wdrożenie na Railway](#wdrożenie-na-railway)
 - [Struktura projektu](#struktura-projektu)
 - [API](#api)
   - [Konwencje](#konwencje)
@@ -19,8 +24,11 @@ Obecnie gotowy jest moduł kont użytkowników: rejestracja z weryfikacją e-mai
   - [GorkaAPI](#gorkaapi)
   - [Sesja i wylogowanie](#sesja-i-wylogowanie)
   - [Reset hasła](#reset-hasła)
+  - [Zmiana hasła](#zmiana-hasła)
+  - [Usunięcie konta](#usunięcie-konta)
   - [Stan konta](#stan-konta)
   - [Użytkownik](#użytkownik)
+  - [Ogłoszenia](#ogłoszenia)
   - [Czat](#czat)
   - [Blokowanie i zgłaszanie](#blokowanie-i-zgłaszanie)
   - [Panel administracyjny](#panel-administracyjny)
@@ -37,6 +45,9 @@ Obecnie gotowy jest moduł kont użytkowników: rejestracja z weryfikacją e-mai
 | Tokeny | JWT HS256 (PyJWT) + nieprzezroczyste refresh tokeny |
 | Logowanie Google | `google-auth` (weryfikacja ID tokenu) |
 | Logowanie GorkaAPI | OIDC z PKCE S256 (`requests`) |
+| Weryfikacja ogłoszeń | Claude Haiku przez Claude API (`anthropic`) |
+| Zdjęcia | Pillow, zapis jako WebP |
+| Push | Firebase Cloud Messaging (HTTP v1) |
 | E-mail | SMTP (`smtplib`), wysyłka w tle przez `BackgroundTasks` |
 
 ## Najważniejsze rozwiązania
@@ -54,144 +65,51 @@ Obecnie gotowy jest moduł kont użytkowników: rejestracja z weryfikacją e-mai
 
 ## Uruchomienie
 
-### Wymagania
-
-- Python 3.10+ (projekt rozwijany na 3.14)
-- MySQL 8: lokalnie albo w Dockerze (gotowa konfiguracja w `db-docker/`)
-- Konto SMTP do wysyłki maili (port 465 albo 587)
-- Client ID z Google Cloud Console, jeśli ma działać logowanie przez Google
-- Dane klienta OIDC w GorkaAPI (client id, secret, zarejestrowany adres callbacku)
-
-### 1. Zależności
+Pełna instrukcja (usługi zewnętrzne, wszystkie zmienne `.env`, testy, Railway, migracje, typowe problemy) jest w [`setup.md`](setup.md). W skrócie:
 
 ```sh
-python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt
-```
-
-### 2. Baza danych
-
-Najprościej w Dockerze:
-
-```sh
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 docker compose -f db-docker/docker-compose.yml up -d --wait mysql
-```
-
-Baza `listing_app` będzie dostępna na `127.0.0.1:3306` (użytkownik `app`, hasło `password`). Schemat z `schema.sql` importuje się automatycznie przy pierwszym uruchomieniu. Więcej informacji jest w [`db-docker/README.md`](db-docker/README.md).
-
-Przy własnym serwerze MySQL wystarczy utworzyć bazę i zaimportować schemat:
-
-```sh
-mysql -u <użytkownik> -p listing_app < schema.sql
-```
-
-### 3. Konfiguracja `.env`
-
-Skopiuj `.env.example` do `.env` i uzupełnij wartości. Brak którejkolwiek zmiennej zatrzymuje start serwera z czytelnym komunikatem.
-
-| Zmienna | Opis |
-|---|---|
-| `DB_HOST`, `DB_USER`, `DB_PASSWORD`, `DB_DB` | Połączenie z MySQL (dla Dockera: `127.0.0.1`, `app`, `password`, `listing_app`) |
-| `EMAIL_SMTP` | Host SMTP, np. `smtp.gmail.com` |
-| `EMAIL_NAME` | Login SMTP, używany też jako nadawca (`From`) |
-| `EMAIL_PASSWORD` | Hasło SMTP (przy Gmailu: hasło aplikacji) |
-| `EMAIL_PORT` | `465` (SSL) albo `587` (STARTTLS) |
-| `JWT_SECRET` | Sekret do podpisywania access tokenów, min. 32 znaki |
-| `OTP_SECRET` | Sekret do hashowania kodów OTP, min. 32 znaki |
-| `GOOGLE_CLIENT_IDS` | Akceptowane Client ID Google, rozdzielone przecinkami (np. web, Android, iOS) |
-| `GORKA_CLIENT_ID`, `GORKA_CLIENT_SECRET` | Dane klienta OIDC w GorkaAPI (sekret tylko w `.env`) |
-| `GORKA_REDIRECT_URI` | Adres callbacku zarejestrowany w GorkaAPI, np. `http://localhost:8000/api/auth/gorkaapi/callback` |
-| `GORKA_APP_REDIRECTS` | Dozwolone deep linki aplikacji, rozdzielone przecinkami, np. `listingapp://auth` |
-| `EMAIL_WITH_AUTO_VERIFY` | Domena, np. szkolna: konta z mailem `@domena` są weryfikowane od razu po założeniu profilu |
-| `OAUTH_PROVIDER` | Dostawca, którego przypięte konto daje automatyczną weryfikację po założeniu profilu (`gorkaapi`) |
-
-Sekrety można wygenerować poleceniem:
-
-```sh
-python3 -c "import secrets; print(secrets.token_urlsafe(48))"
-```
-
-> Zmiana `JWT_SECRET` unieważnia wszystkie access tokeny, a zmiana `OTP_SECRET` wszystkie wysłane, jeszcze niewykorzystane kody.
-
-### 4. Start serwera
-
-```sh
-.venv/bin/fastapi dev main.py     # tryb deweloperski z przeładowaniem
-.venv/bin/fastapi run main.py     # tryb produkcyjny
+cp .env.example .env        # i uzupełnij wartości
+.venv/bin/fastapi dev main.py
 ```
 
 API działa pod `http://localhost:8000`, a interaktywna dokumentacja (Swagger) pod `http://localhost:8000/docs`.
 
-> Za reverse proxy (nginx, Cloudflare) uruchamiaj serwer z `--proxy-headers`. Bez tego limity i lista urządzeń będą widzieć IP proxy zamiast IP użytkownika.
-
-## Wdrożenie na Railway
-
-Całe środowisko (API, MySQL, wolumen na zdjęcia) opisuje [`.railway/railway.ts`](.railway/railway.ts). To następca `railway.json`/`railway.toml`, których Railway przestaje czytać 1 stycznia 2027.
-
-> **E-maile wymagają planu Pro.** Na planach Free, Trial i Hobby Railway blokuje SMTP, więc kody OTP nie dojdą.
-
-Pierwsze wdrożenie (kod musi być już na `main` w GitHubie, a Railway mieć dostęp do repozytorium):
-
-```sh
-npm i -g @railway/cli
-npm install --prefix .railway
-railway login
-railway init                 # nowy, pusty projekt
-railway config plan          # podgląd zmian
-railway config apply         # tworzy usługi
-railway domain --service api # publiczny adres
-```
-
-Pierwszy start API nie powiedzie się, dopóki w panelu Railway (usługa `api` → Variables) nie ma zmiennych: `EMAIL_SMTP`, `EMAIL_PORT`, `EMAIL_NAME`, `EMAIL_PASSWORD`, `EMAIL_WITH_AUTO_VERIFY`, `GOOGLE_CLIENT_IDS`, `GORKA_CLIENT_ID`, `GORKA_CLIENT_SECRET`. Po ich ustawieniu wdróż usługę ponownie. Resztę ustawia plik, a `JWT_SECRET` i `OTP_SECRET` losuje Railway. W panelu GorkaAPI dodaj callback `https://<domena>/api/auth/gorkaapi/callback`.
-
-- Push na `main` wdraża kod. Zmiany w `railway.ts` wymagają `railway config apply`.
-- Plik opisuje całe środowisko: zasób albo zmienna, której w nim nie ma, zostanie usunięta. Zawsze przejrzyj `railway config plan`.
-- `init_db.py` przed każdym wdrożeniem ładuje `schema.sql` do pustej bazy, a gdy brakuje części tabel, zatrzymuje wdrożenie. Migracje uruchamia się ręcznie.
-- Usługa musi mieć jedną instancję (limiter i czat są w pamięci procesu), a przez wolumen każde wdrożenie to krótka przerwa.
-
 ## Struktura projektu
 
 ```
-main.py            # aplikacja, podpięcie routerów, zadanie sprzątające
+main.py            # aplikacja, routery, zadania w tle
 config.py          # wczytanie i walidacja .env
 db.py              # pula połączeń MySQL i db.cursor()
+init_db.py         # przygotowanie bazy przed wdrożeniem
 maintenance.py     # okresowe usuwanie starych sesji i kodów OTP
-auth/
-  router.py        # endpointy /api/auth/*
-  login.py         # logowanie hasłem + limity prób
-  google.py        # logowanie przez Google
-  gorkaapi.py      # logowanie i weryfikacja konta przez GorkaAPI (OIDC)
-  register.py      # rejestracja
-  otp.py           # kody OTP: wysyłka, weryfikacja, reset hasła
-  session.py       # tokeny, odświeżanie, unieważnianie sesji
-  passwords.py     # bcrypt i walidacja haseł
-  rate_limit.py    # limiter w pamięci
-user/
-  router.py        # endpointy /api/user/*
-  me.py            # dane użytkownika i lista urządzeń
-  profile.py       # lista klas i zakładanie profilu
-chat/
-  router.py        # endpointy /api/chat/* i WebSocket
-  conversations.py # rozmowy i wiadomości
-  hub.py           # połączenia WebSocket
-admin/
-  router.py        # endpointy /api/admin/*
-  users.py         # tworzenie, weryfikacja, bany
-  listings.py      # moderacja ogłoszeń
-  reports.py       # zgłoszenia
-  catalog.py       # kategorie i filtry
-  stats.py         # liczniki
+auth/              # /api/auth: logowanie, rejestracja, sesje, OTP, Google, GorkaAPI
+  delete_account.py # usuwanie konta
+user/              # /api/user: profil, awatar, urządzenia, blokady
+listing/           # /api/listing: kategorie, lista i wyszukiwanie, edycja, polubione, zdjęcia
+verification/
+  cron.py          # kolejka ogłoszeń do sprawdzenia
+  jev.py           # ocena ogłoszenia przez Claude Haiku
+  terms.md         # zasady, według których ocenia model
+chat/              # /api/chat: rozmowy, zdjęcia i WebSocket
+push/              # powiadomienia push (FCM)
 report/            # POST /api/report
+admin/             # /api/admin: użytkownicy, ogłoszenia, zgłoszenia, katalog, liczniki
 message/email.py   # wysyłka maili
 schema.sql         # schemat bazy
+db-docker/         # lokalna i testowa baza, migracje
+.railway/          # opis środowiska na Railway
+tests/             # testy (pytest)
 ```
 
 ## API
 
 ### Konwencje
 
-- Wszystkie żądania i odpowiedzi są w formacie JSON.
-- Komunikaty błędów są po polsku i mają postać `{"detail": "…"}`.
+- Żądania i odpowiedzi są w formacie JSON. Wyjątkiem są zdjęcia, wysyłane jako `multipart/form-data`.
+- Błędy są po polsku: `{"detail": "…"}` albo `{"detail": {"code": "…", "message": "…"}}`. Logikę opieraj na `code`.
+- Odpowiedź 204 nie ma body.
 - Błędy walidacji danych zwracają **422** z listą błędów w `detail` (standard FastAPI).
 - Endpointy wymagające zalogowania przyjmują nagłówek `Authorization: Bearer <access_token>`.
 - Brak, błąd albo wygaśnięcie tokenu daje **401** z jednym z komunikatów:
@@ -450,6 +368,52 @@ Wysyła kod do zmiany hasła. Zawsze zwraca **200** `{"message": "Jeśli konto i
 
 Po zmianie hasła **wszystkie sesje użytkownika są wylogowane**, a adres e-mail zostaje oznaczony jako zweryfikowany. Reset pozwala też ustawić hasło na koncie założonym przez Google.
 
+### Zmiana hasła
+
+#### `POST /api/auth/change-password` 🔒
+
+Działa w dowolnym stanie konta i wylogowuje pozostałe urządzenia.
+
+```json
+{ "old_password": "MocneHaslo123", "new_password": "NoweHaslo456" }
+```
+
+| Status | Odpowiedź |
+|---|---|
+| 200 | `{"message": "Hasło zostało zmienione. Pozostałe urządzenia zostały wylogowane."}` |
+| 400 | `WRONG_PASSWORD` |
+| 409 | `PASSWORD_NOT_SET`: konto bez hasła, ustaw je przez reset hasła |
+| 422 | `SAME_PASSWORD` albo hasło niespełniające wymagań |
+| 429 | `TOO_MANY_ATTEMPTS` |
+
+### Usunięcie konta
+
+Dwa kroki, w dowolnym stanie konta. Kod z maila działa też na kontach bez hasła, a sama skradziona sesja nie wystarczy do usunięcia konta.
+
+#### `POST /api/auth/delete-account` 🔒
+
+Bez body. Wysyła 6-cyfrowy kod na adres konta.
+
+| Status | Odpowiedź |
+|---|---|
+| 200 | `{"message": "Wysłaliśmy kod potwierdzający usunięcie konta"}` |
+| 409 | `ADMIN_ACCOUNT`: administratorowi trzeba najpierw odebrać rolę |
+| 429 | `TOO_MANY_CODES`: [limit](#limity) wysyłki |
+
+#### `POST /api/auth/delete-account/confirm` 🔒
+
+```json
+{ "code": "123456" }
+```
+
+| Status | Odpowiedź |
+|---|---|
+| 204 | Konto usunięte, wszystkie tokeny przestają działać |
+| 400 | `INVALID_CODE`: kod zły, wygasły, zużyty albo po 5 błędnych próbach |
+| 409 | `ADMIN_ACCOUNT` |
+
+**Usunięcie jest nieodwracalne.** Znikają profil, sesje, podpięte konta, ogłoszenia, polubienia, blokady, zgłoszenia złożone przez tę osobę i na nią oraz całe jej rozmowy, także u rozmówców, razem z plikami zdjęć. Na ten sam adres można założyć nowe konto.
+
 ### Stan konta
 
 Pole `users.state` mówi, czy konto może korzystać z aplikacji:
@@ -465,7 +429,7 @@ Endpointy dla zweryfikowanych kont przy stanie `uncreated_account` albo `unverif
 
 ### Użytkownik
 
-Wszystkie endpointy w tej sekcji wymagają zalogowania (🔒). `/class` i `/profile` działają w każdym stanie konta, pozostałe wymagają stanu `verified` lub `admin`.
+Wszystkie endpointy w tej sekcji wymagają zalogowania (🔒). `/class`, `/profile` i `/profile/avatar` działają w każdym stanie konta, pozostałe wymagają stanu `verified` lub `admin`.
 
 #### `GET /api/user/class` 🔒
 
@@ -485,6 +449,14 @@ Lista klas do wyboru przy zakładaniu profilu: `[{"id": 1, "name": "1A"}, …]`.
 | 409 | `PROFILE_EXISTS`: profil już założony |
 | 409 | `USERNAME_TAKEN`: nazwa zajęta |
 | 422 | `CLASS_NOT_FOUND` albo błędne dane |
+
+#### `PUT` / `DELETE /api/user/profile/avatar` 🔒
+
+Zdjęcie profilowe jako `multipart/form-data` w polu `image` (JPEG, PNG, WebP, do 10 MB). `PUT` zwraca `{"avatar_url": "…"}`, `DELETE` 204. Bez profilu 404 `PROFILE_NOT_FOUND`.
+
+#### `PUT` / `DELETE /api/user/push-token` 🔒
+
+`{"token": "<token FCM>"}` włącza powiadomienia push dla bieżącej sesji, `DELETE` je wyłącza. Oba zwracają 204.
 
 #### `GET /api/user/me` 🔒
 
@@ -538,11 +510,50 @@ Publiczny profil innego użytkownika, bez adresu e-mail, imienia i nazwiska. Jeg
 
 Gdy użytkownik nie istnieje albo jest zbanowany, zwraca 404 `Nie znaleziono użytkownika`.
 
+### Ogłoszenia
+
+Wymagają stanu `verified` lub `admin`.
+
+| Endpoint | Opis |
+|---|---|
+| `GET /api/listing/categories` 🔒 | Drzewo kategorii z filtrami; ogłoszenie można dodać tylko tam, gdzie `selectable` |
+| `GET /api/listing` 🔒 | Lista i wyszukiwanie: `{items, next_offset}` |
+| `POST /api/listing` 🔒 | Nowe ogłoszenie, `multipart/form-data`, 201 |
+| `GET /api/listing/{id}` 🔒 | Szczegóły z autorem, filtrami i zdjęciami |
+| `PATCH /api/listing/{id}` 🔒 | Edycja własnego (JSON, wszystkie pola opcjonalne); zdjęć nie da się zmienić |
+| `DELETE /api/listing/{id}` 🔒 | Usunięcie własnego ze zdjęciami, 204 |
+| `PUT` / `DELETE /api/listing/{id}/favorite` 🔒 | Polubienie i jego cofnięcie, 204 |
+
+**Dodawanie:** `name` (3–200 znaków), `price`, `category_id`, opcjonalnie `description` (do 5000 znaków) i `filters` jako tekst JSON `{"<id filtra>": wartość}` oraz 1–10 plików `images` (JPEG, PNG, WebP, do 10 MB każdy).
+
+**Parametry listy**, wszystkie opcjonalne i łączone przez AND:
+
+| Parametr | Znaczenie |
+|---|---|
+| `limit`, `offset` | Stronicowanie, `limit` do 100 (domyślnie 20) |
+| `q` | Każde słowo musi wystąpić w nazwie lub opisie; wielkość liter i polskie znaki nie mają znaczenia |
+| `category_id` | Razem z podkategoriami |
+| `price_min`, `price_max` | Zakres ceny |
+| `filters` | JSON `{"<id>": warunek}`: wartość lub lista (`select`), `{"min", "max"}` lub liczba (`range`), `true` / `false` (`boolean`) |
+| `sort` | `newest`, `price_asc`, `price_desc` |
+| `mine`, `favorites`, `user_id` | Własne, polubione, jednej osoby |
+
+**Weryfikacja.** Przy `AI_VERIFICATION_MODE=true` nowe i edytowane ogłoszenie ma status `pending`, a decyzję (`accepted` / `rejected`) podejmuje Claude Haiku na podstawie [`verification/terms.md`](verification/terms.md). Powód odrzucenia widzi administrator, który może decyzję zmienić. Inni widzą tylko ogłoszenia `accepted`, autor swoje w każdym statusie.
+
+| Status | Kod błędu |
+|---|---|
+| 404 | `LISTING_NOT_FOUND`: nie istnieje, jest niewidoczne albo (przy edycji) cudze |
+| 409 | `LISTING_BEING_VERIFIED`: edycja przed decyzją; `OWN_LISTING`: polubienie własnego |
+| 413, 422 | `IMAGE_TOO_LARGE`; 422 `INVALID_IMAGE`, `INVALID_IMAGE_COUNT` |
+| 422 | `CATEGORY_NOT_FOUND`, `CATEGORY_NOT_LEAF`, `FILTER_NOT_FOUND`, `FILTER_NOT_ALLOWED`, `INVALID_FILTER_VALUE`, `INVALID_PRICE_RANGE` |
+
 ### Czat
 
 Rozmowa kupującego z autorem ogłoszenia, jedna na parę (ogłoszenie, kupujący). Wysyłanie i pobieranie idzie przez REST, a WebSocket `/api/chat/ws` tylko powiadamia o nowych wiadomościach i odczytaniu. Pełny opis endpointów, zdarzeń i kodów zamknięcia, razem z instrukcją dla frontendu: [`chat/prompt.md`](chat/prompt.md).
 
 - Rozmowę widzą tylko jej dwie strony. Administrator widzi ją wyłącznie po zgłoszeniu przez uczestnika i tylko do chwili zgłoszenia.
+- Wiadomość może mieć jedno zdjęcie. Zdjęcia nie są publiczne: pobierają je tylko uczestnicy rozmowy (i administrator przy zgłoszeniu).
+- O nowej wiadomości odbiorca dostaje powiadomienie push na Androidzie (FCM), jeśli ustawiono `FCM_SERVICE_ACCOUNT`.
 - Po wylogowaniu, banie albo utracie weryfikacji gniazdo nie dostaje już zdarzeń i jest zamykane.
 - Rejestr połączeń jest w pamięci procesu: **przy kilku workerach powiadomienia na żywo nie dotrą do wszystkich** (wiadomości i tak są w bazie). Wtedy potrzebny jest np. Redis.
 - Reverse proxy musi przepuszczać WebSocket (w nginx nagłówki `Upgrade` i `Connection`).
@@ -614,13 +625,16 @@ UPDATE users SET state = 'admin' WHERE email = 'admin@example.com';
 |---|---|---|
 | Próby logowania z jednego IP | 30 na minutę | 429 |
 | Nieudane logowania na ten sam e-mail z tego samego IP | 5 na 15 minut | 429 (nawet przy dobrym haśle) |
-| Wysyłka kodu OTP | 1 na 60 sekund i 5 na godzinę (na konto i cel) | Mail nie zostaje wysłany, odpowiedź bez zmian |
+| Wysyłka kodu OTP | 1 na 60 sekund i 5 na godzinę (na konto i cel) | Mail nie zostaje wysłany, odpowiedź bez zmian; przy usuwaniu konta 429 |
+| Zmiana hasła, błędne stare hasło | 5 na 15 minut | 429 |
+| Wiadomości na czacie | 30 na minutę, 20 nowych rozmów i 100 zdjęć na godzinę | 429 |
+| Zgłoszenia | 10 na godzinę | 429 |
 | Próby wpisania kodu OTP | 5 na kod | Kod przestaje działać, trzeba poprosić o nowy |
 | Ważność kodu OTP | 10 minut | |
 | Ważność access tokenu | 15 minut | 401 `Token wygasł` |
 | Ważność sesji (refresh tokenu) | 30 dni od ostatniego odświeżenia | 401 `Sesja wygasła` |
 
-Limity logowania są liczone w pamięci procesu, więc zerują się po restarcie serwera. Przy kilku workerach każdy liczy osobno.
+Wszystkie limity poza kodami OTP są liczone w pamięci procesu, więc zerują się po restarcie serwera. Przy kilku workerach każdy liczy osobno.
 
 ## Baza danych
 
@@ -631,18 +645,13 @@ Schemat jest w [`schema.sql`](schema.sql). Wszystkie identyfikatory to UUID, a w
 | `users` | Konta: e-mail, hash hasła (`NULL` dla kont tylko przez OAuth), weryfikacja maila (`is_active`), ban (`is_banned`), stan konta (`state`) |
 | `oauth_accounts` | Powiązania kont z dostawcami logowania (Google, GorkaAPI) |
 | `oauth_login_requests` | Trwające logowania i weryfikacje przez GorkaAPI (`purpose` = `login` / `link`): hash `state`, PKCE, jednorazowy kod dla aplikacji |
-| `otp_codes` | Hashe kodów OTP z celem (`register`, `reset_password`), licznikiem prób i datą ważności |
+| `otp_codes` | Hashe kodów OTP z celem (`register`, `reset_password`, `delete_account`), licznikiem prób i datą ważności |
 | `sessions` | Sesje urządzeń: hash bieżącego i poprzedniego refresh tokenu, opis urządzenia, IP, daty |
 | `classes`, `profiles` | Klasy i profile użytkowników (1:1 z `users`) |
 | `conversations`, `messages` | Czat: rozmowy (z ostatnio przeczytaną wiadomością każdej strony) i wiadomości |
+| `message_images`, `push_tokens` | Zdjęcia w wiadomościach i tokeny FCM telefonów (po jednym na sesję) |
 | `user_blocks`, `reports` | Blokady między użytkownikami i zgłoszenia do administracji |
-| `categories`, `listings`, `listing_images`, `filters`, `listing_filters` | Ogłoszenia (w przygotowaniu) |
+| `categories`, `filters`, `category_filters` | Drzewo kategorii i dostępne w nich filtry |
+| `listings`, `listing_images`, `listing_filters`, `listing_favorites` | Ogłoszenia, zdjęcia, wartości filtrów i polubienia |
 
-Schemat w Dockerze importuje się tylko przy pierwszym utworzeniu wolumenu. Zmiany z [`db-docker/migrations/`](db-docker/migrations) wprowadza się w istniejącej bazie ręcznie, w tej kolejności:
-
-```sh
-docker exec -i db-docker-mysql-1 mysql -uapp -ppassword listing_app < db-docker/migrations/2026-12-22-chat.sql
-docker exec -i db-docker-mysql-1 mysql -uapp -ppassword listing_app < db-docker/migrations/2026-12-22-reports.sql
-```
-
-Można też odtworzyć wolumen poleceniem `docker compose -f db-docker/docker-compose.yml down -v`, które **kasuje dane**.
+Schemat w Dockerze importuje się tylko przy pierwszym utworzeniu wolumenu. Późniejsze zmiany to ręczne [migracje](setup.md#11-aktualizacja-istniejącej-instalacji).

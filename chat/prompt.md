@@ -23,6 +23,9 @@ Nagłówek `Authorization: Bearer <access_token>` jak wszędzie.
 | `…/messages?before={id}` | Starsze niż `id` (przewijanie w górę) |
 | `…/messages?after={id}` | Nowsze niż `id` (po ponownym połączeniu); przy `has_more: true` pobieraj dalej |
 | `POST /api/chat/{id}/messages` | `{"body", "client_id"}` → 201 `Message` |
+| `POST /api/chat/{id}/messages/image` | Zdjęcie, `multipart/form-data`: plik `image` (JPEG/PNG/WebP, do 10 MB), opcjonalne `body` (podpis) i `client_id` → 201 `Message` |
+| `POST /api/chat/image` | Pierwsza wiadomość ze zdjęciem: to samo i `listing_id` |
+| `GET /api/chat/{id}/messages/{message_id}/image` | Plik WebP; wymaga nagłówka `Authorization` |
 | `PUT /api/chat/{id}/read` | `{"message_id"}`: przeczytane do tej wiadomości włącznie → 204 bez body |
 
 `items` z wiadomościami są **zawsze od najstarszej do najnowszej**.
@@ -32,7 +35,8 @@ interface Message {
   id: number;                 // rośnie; po nim sortuj
   conversation_id: string;
   client_id: string | null;
-  body: string;               // 1–2000 znaków, zwykły tekst
+  body: string;               // do 2000 znaków, zwykły tekst; pusty tylko przy zdjęciu bez podpisu
+  image: { url: string; width: number; height: number } | null; // ścieżka względna, pobieranie z tokenem
   is_mine: boolean;
   created_at: string;         // UTC bez "Z": dodaj "Z" przed parsowaniem
 }
@@ -64,8 +68,9 @@ Błędy mają postać `{"detail": {"code", "message"}}`; pokaż `message`:
 |---|---|
 | 404 | `CONVERSATION_NOT_FOUND`, `LISTING_NOT_FOUND` |
 | 409 | `OWN_LISTING`: własne ogłoszenie, `USER_BLOCKED`: to Ty zablokowałeś tę osobę, `RECIPIENT_UNAVAILABLE`: rozmówca niedostępny |
-| 429 | `TOO_MANY_MESSAGES`: limit 30 wiadomości na minutę i 20 nowych rozmów na godzinę, nagłówek `Retry-After` w sekundach |
-| 422 | Pusta albo za długa wiadomość (`detail` jest wtedy listą) |
+| 429 | `TOO_MANY_MESSAGES`: limit 30 wiadomości na minutę 20 nowych rozmów i 100 zdjęć na godzinę, nagłówek `Retry-After` w sekundach |
+| 422 | Pusta albo za długa wiadomość (`detail` jest wtedy listą), `INVALID_IMAGE` |
+| 413 | `IMAGE_TOO_LARGE` |
 
 ## WebSocket: `/api/chat/ws`
 
@@ -195,9 +200,18 @@ Podłączenie:
 - Gdy `can_send` to `false`, a `blocked_by_me` też `false`, napisz tylko „Nie możesz teraz pisać do tej osoby”. Nie sugeruj, że to blokada.
 - Po zablokowaniu lub odblokowaniu odśwież rozmowę, bo nie ma o tym zdarzenia w WebSockecie.
 
+## Powiadomienia push (Android, FCM)
+
+- `PUT /api/user/push-token` z `{"token"}` (natywny token FCM) po zalogowaniu i po każdej zmianie tokenu, `DELETE` wyłącza → 204. Token należy do sesji, więc wylogowanie też go wyłącza.
+- Powiadomienie ma tytuł (nick), treść, kanał `messages` i `data`: `{type: "message", conversation_id, message_id, tag}`. Nowsza wiadomość zastępuje powiadomienie z tej samej rozmowy.
+
+## Usunięte konta
+
+Gdy rozmówca usunie konto, cała rozmowa znika bez zdarzenia w WebSockecie. Po 404 `CONVERSATION_NOT_FOUND` zamknij ekran rozmowy, pokaż `message` i odśwież listę.
+
 ## Czego nie ma w API
 
-Zdjęć w czacie, „pisze…”, usuwania i edycji wiadomości, powiadomień push. Nie rób atrap. Przy zamkniętej aplikacji nic nie przyjdzie, wiadomości pojawią się po otwarciu.
+„Pisze…”, usuwania i edycji wiadomości. Nie rób atrap.
 
 ## Odbiór
 

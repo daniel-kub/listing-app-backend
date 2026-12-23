@@ -6,3 +6,7 @@ __pycache__
 uploads/
 jev-cron.log
 node_modules/
+
+# Firebase
+google-services.json
+*firebase-adminsdk*.json

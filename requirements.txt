@@ -12,3 +12,4 @@ google-auth==2.62.1
 requests==2.34.2
 python-multipart==0.0.37
 pillow==13.0.0
+anthropic==2.25.0

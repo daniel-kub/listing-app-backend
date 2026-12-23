@@ -3,6 +3,7 @@ from typing import Annotated
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Request, status  # type: ignore
 
 from auth.change_password import ChangePasswordData, change_password
+from auth.delete_account import DeleteAccountData, confirm_deletion, request_deletion
 from auth.google import GoogleLinkRequest, GoogleLoginRequest, google_login, link_google, unlink_google
 from auth.gorkaapi import (
     GorkaTokenRequest,
@@ -124,6 +125,19 @@ def verify_reset_password_endpoint(data: PasswordChange):
 @router.post("/change-password")
 def change_password_endpoint(data: ChangePasswordData, user=Depends(get_current_session)):
     return change_password(user["user_id"], user["session_id"], data)
+
+
+# get_current_session: konto można usunąć w dowolnym stanie. Najpierw kod na maila, potem potwierdzenie.
+@router.post("/delete-account")
+def delete_account_endpoint(background_task: BackgroundTasks, user=Depends(get_current_session)):
+    return request_deletion(user["user_id"], background_task)
+
+
+@router.post("/delete-account/confirm", status_code=status.HTTP_204_NO_CONTENT)
+def confirm_delete_account_endpoint(
+    data: DeleteAccountData, background_task: BackgroundTasks, user=Depends(get_current_session)
+):
+    confirm_deletion(user["user_id"], data, background_task)
 
 
 @router.post("/session_token")

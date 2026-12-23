@@ -92,6 +92,16 @@ CREATE TABLE sessions (
     CONSTRAINT fk_sessions_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- Token FCM telefonu do powiadomień push (push/tokens.py): jeden na sesję, a telefon należy do jednej sesji.
+CREATE TABLE push_tokens (
+    session_id  CHAR(36)      NOT NULL,
+    token       VARCHAR(512)  CHARACTER SET ascii COLLATE ascii_bin NOT NULL,  -- wielkość liter ma znaczenie
+    updated_at  DATETIME(3)   NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (session_id),
+    UNIQUE KEY uq_push_tokens_token (token),
+    CONSTRAINT fk_push_tokens_session FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- ---------------------------------------------------------------------------
 -- Profil i klasy
 -- ---------------------------------------------------------------------------
@@ -219,6 +229,16 @@ CREATE TABLE messages (
     UNIQUE KEY uq_messages_client (conversation_id, sender_id, client_id),
     CONSTRAINT fk_messages_conversation FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE,
     CONSTRAINT fk_messages_sender       FOREIGN KEY (sender_id)       REFERENCES users(id)         ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Zdjęcie w wiadomości (najwyżej jedno); plik w UPLOAD_DIR/chat, wydawany tylko uczestnikom rozmowy.
+CREATE TABLE message_images (
+    message_id  BIGINT UNSIGNED   NOT NULL,
+    file_name   VARCHAR(64)       NOT NULL,
+    width       SMALLINT UNSIGNED NOT NULL,        -- wymiary, żeby aplikacja znała proporcje przed pobraniem
+    height      SMALLINT UNSIGNED NOT NULL,
+    PRIMARY KEY (message_id),
+    CONSTRAINT fk_message_images_message FOREIGN KEY (message_id) REFERENCES messages(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ---------------------------------------------------------------------------
