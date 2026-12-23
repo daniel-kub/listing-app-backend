@@ -43,10 +43,8 @@ export default defineRailway(() => {
       OTP_SECRET: { generator: "${{secret(64)}}", isSealed: true },
 
       // Wartości ustawiane ręcznie w Railway, nigdy w repo.
-      EMAIL_SMTP: preserve(),
-      EMAIL_PORT: preserve(),
-      EMAIL_NAME: preserve(),
-      EMAIL_PASSWORD: preserve(),
+      RESEND_API_KEY: preserve(), // SMTP jest na Railway blokowane poza planem Pro
+      EMAIL_FROM: preserve(), // adres w domenie zweryfikowanej w Resend
       EMAIL_WITH_AUTO_VERIFY: preserve(),
       GOOGLE_CLIENT_IDS: preserve(),
       GORKA_CLIENT_ID: preserve(),

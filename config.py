@@ -22,10 +22,18 @@ DB_USER = _required("DB_USER")
 DB_PASSWORD = _required("DB_PASSWORD")
 DB_NAME = _required("DB_DB")
 
-EMAIL_SMTP = _required("EMAIL_SMTP")
-EMAIL_NAME = _required("EMAIL_NAME")
-EMAIL_PASSWORD = _required("EMAIL_PASSWORD")
-EMAIL_PORT = int(_required("EMAIL_PORT"))
+# Z kluczem Resend maile idą przez jego API (HTTPS), bo Railway blokuje SMTP; bez klucza przez SMTP.
+RESEND_API_KEY = os.environ.get("RESEND_API_KEY") or None
+if RESEND_API_KEY:
+    # Adres w domenie zweryfikowanej na https://resend.com/domains
+    EMAIL_FROM = _required("EMAIL_FROM")
+    EMAIL_SMTP = EMAIL_NAME = EMAIL_PASSWORD = EMAIL_PORT = None
+else:
+    EMAIL_SMTP = _required("EMAIL_SMTP")
+    EMAIL_NAME = _required("EMAIL_NAME")
+    EMAIL_PASSWORD = _required("EMAIL_PASSWORD")
+    EMAIL_PORT = int(_required("EMAIL_PORT"))
+    EMAIL_FROM = EMAIL_NAME
 EMAIL_WITH_AUTO_VERIFY = _required("EMAIL_WITH_AUTO_VERIFY")
 OAUTH_PROVIDER = _required("OAUTH_PROVIDER")
 

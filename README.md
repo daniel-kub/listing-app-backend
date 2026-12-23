@@ -48,7 +48,7 @@ Obejmuje konta (hasło, Google, konto szkolne GorkaAPI), ogłoszenia ze zdjęcia
 | Weryfikacja ogłoszeń | Claude Haiku przez Claude API (`anthropic`) |
 | Zdjęcia | Pillow, zapis jako WebP |
 | Push | Firebase Cloud Messaging (HTTP v1) |
-| E-mail | SMTP (`smtplib`), wysyłka w tle przez `BackgroundTasks` |
+| E-mail | Resend (HTTP API) albo SMTP (`smtplib`), wysyłka w tle przez `BackgroundTasks` |
 
 ## Najważniejsze rozwiązania
 

@@ -69,13 +69,15 @@ Aplikacja łączy się zawsze z portem 3306.
 
 | Usługa | Po co | Czy wymagana |
 |---|---|---|
-| SMTP | Kody do rejestracji, resetu hasła i usunięcia konta | Tak |
+| Resend albo SMTP | Kody do rejestracji, resetu hasła i usunięcia konta | Tak, jedno z nich |
 | Google | Logowanie przez Google | Zmienna wymagana; bez prawdziwego ID nie działa tylko to logowanie |
 | GorkaAPI | Logowanie i weryfikacja kontem szkolnym | Zmienne wymagane; bez prawdziwych danych nie działa tylko GorkaAPI |
 | Claude API | Weryfikacja ogłoszeń | Tylko przy `AI_VERIFICATION_MODE=true` |
 | Firebase | Powiadomienia push na Androidzie | Nie |
 
-**SMTP.** Potrzebny jest host, login, hasło i port 465 (SSL) albo 587 (STARTTLS). Przy Gmailu użyj `smtp.gmail.com` i hasła aplikacji, a nie zwykłego hasła do konta.
+**Resend.** Dodaj i zweryfikuj własną domenę w [panelu Resend](https://resend.com/domains) (rekordy DNS), utwórz klucz API i wpisz go do `RESEND_API_KEY`, a adres w tej domenie do `EMAIL_FROM`. Adres `@gmail.com` nie zadziała. Bez domeny można tylko testować: z `EMAIL_FROM=onboarding@resend.dev` maile dochodzą wyłącznie na adres właściciela konta Resend.
+
+**SMTP.** Używane, gdy `RESEND_API_KEY` jest pusty. Potrzebny jest host, login, hasło i port 465 (SSL) albo 587 (STARTTLS). Przy Gmailu użyj `smtp.gmail.com` i hasła aplikacji, a nie zwykłego hasła do konta.
 
 **Google.** W Google Cloud Console utwórz identyfikatory klienta OAuth dla platform, z których korzysta aplikacja, i wpisz je do `GOOGLE_CLIENT_IDS` po przecinku. Backend sprawdza pole `aud` tokenu, więc musi tam być ID, którego używa aplikacja (zwykle to typu „Web”).
 
@@ -101,7 +103,9 @@ Brak wymaganej zmiennej zatrzymuje start z komunikatem, której brakuje.
 | Zmienna | Opis |
 |---|---|
 | `DB_HOST`, `DB_USER`, `DB_PASSWORD`, `DB_DB` | Połączenie z MySQL; dla Dockera: `127.0.0.1`, `app`, `password`, `listing_app` |
-| `EMAIL_SMTP` | Host SMTP, np. `smtp.gmail.com` |
+| `RESEND_API_KEY` | Klucz API Resend; pusty oznacza wysyłkę przez SMTP |
+| `EMAIL_FROM` | Adres nadawcy w domenie zweryfikowanej w Resend; wymagany z `RESEND_API_KEY` |
+| `EMAIL_SMTP` | Host SMTP (zmienne SMTP są wymagane tylko bez `RESEND_API_KEY`), np. `smtp.gmail.com` |
 | `EMAIL_PORT` | `465` albo `587` |
 | `EMAIL_NAME` | Login SMTP, jednocześnie adres nadawcy |
 | `EMAIL_PASSWORD` | Hasło SMTP |
@@ -175,7 +179,7 @@ Potrzebny jest Docker. Testy same uruchamiają i usuwają osobną bazę na porci
 
 Środowisko (API, MySQL, wolumen na zdjęcia) opisuje [`.railway/railway.ts`](.railway/railway.ts).
 
-> **E-maile wymagają planu Pro.** Na planach Free, Trial i Hobby Railway blokuje SMTP, więc kody nie dojdą.
+> **E-maile idą przez Resend.** Na planach Free, Trial i Hobby Railway blokuje SMTP. Resend wymaga zweryfikowanej domeny.
 
 Kod musi być na `main` w GitHubie, a Railway mieć dostęp do repozytorium.
 
@@ -189,7 +193,7 @@ railway config apply         # tworzy usługi
 railway domain --service listing-app-backend # publiczny adres
 ```
 
-1. W panelu Railway (usługa `listing-app-backend` → Variables) ustaw `EMAIL_SMTP`, `EMAIL_PORT`, `EMAIL_NAME`, `EMAIL_PASSWORD`, `EMAIL_WITH_AUTO_VERIFY`, `GOOGLE_CLIENT_IDS`, `GORKA_CLIENT_ID` i `GORKA_CLIENT_SECRET`. Bez nich pierwszy start się nie powiedzie.
+1. W panelu Railway (usługa `listing-app-backend` → Variables) ustaw `RESEND_API_KEY`, `EMAIL_FROM`, `EMAIL_WITH_AUTO_VERIFY`, `GOOGLE_CLIENT_IDS`, `GORKA_CLIENT_ID` i `GORKA_CLIENT_SECRET`. Bez nich pierwszy start się nie powiedzie.
 2. Opcjonalnie dodaj `FCM_SERVICE_ACCOUNT` (treść pliku JSON, bez apostrofów).
 3. W panelu GorkaAPI dodaj produkcyjny callback.
 4. Wdróż usługę ponownie i otwórz `https://<domena>/docs`.
@@ -229,7 +233,7 @@ Lokalną bazę można też odtworzyć od zera poleceniem `docker compose -f db-d
 | `Brak wymaganej zmiennej środowiskowej …` | Uzupełnij ją w `.env`; `ANTHROPIC_API_KEY` tylko przy włączonej weryfikacji AI |
 | `Can't connect to MySQL server` | Baza nie działa albo dopiero startuje: uruchom ją z `--wait` |
 | `Table … doesn't exist` | Brakuje migracji, patrz punkt 11 |
-| Maile nie dochodzą | Sprawdź log serwera; Gmail wymaga hasła aplikacji, a Railway planu Pro |
+| Maile nie dochodzą | Sprawdź log serwera; Resend wymaga zweryfikowanej domeny w `EMAIL_FROM`, Gmail hasła aplikacji, a SMTP na Railway planu Pro |
 | `Nieprawidłowy token Google` | W `GOOGLE_CLIENT_IDS` nie ma ID, którego używa aplikacja |
 | „Nieznany adres powrotu do aplikacji” | Deep link nie jest co do znaku wpisany w `GORKA_APP_REDIRECTS` |
 | Ogłoszenia stoją w `pending` | Szukaj w logu `Claude API niedostępne`; po trzech próbach decyduje administrator |

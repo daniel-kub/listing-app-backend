@@ -32,7 +32,7 @@ _UPLOADS = tempfile.mkdtemp(prefix="listing-app-test-")
 dotenv.load_dotenv = lambda *args, **kwargs: False
 os.environ.update(
     DB_HOST="127.0.0.1", DB_USER="test", DB_PASSWORD="test", DB_DB=TEST_DB,
-    EMAIL_SMTP="smtp.example.com", EMAIL_NAME="app@example.com", EMAIL_PASSWORD="x", EMAIL_PORT="465",
+    RESEND_API_KEY="", EMAIL_SMTP="smtp.example.com", EMAIL_NAME="app@example.com", EMAIL_PASSWORD="x", EMAIL_PORT="465",
     EMAIL_WITH_AUTO_VERIFY=AUTO_VERIFY_DOMAIN, OAUTH_PROVIDER="gorkaapi",
     OTP_SECRET="test-otp-secret-" * 3, JWT_SECRET="test-jwt-secret-" * 3,
     GOOGLE_CLIENT_IDS="google-client-1,google-client-2",

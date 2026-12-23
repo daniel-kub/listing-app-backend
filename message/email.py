@@ -4,6 +4,8 @@ import ssl
 from email.message import EmailMessage
 from email.utils import formataddr, formatdate, make_msgid
 
+import requests
+
 import config
 
 APP_NAME = "Listing App"  # nazwa w nagłówku maila i jako nadawca
@@ -146,12 +148,40 @@ def _render_html(title: str, intro: str, footer: str, *, preview: str, block: st
 
 
 def _send(to: str, subject: str, text: str, html_body: str):
+    if config.RESEND_API_KEY:
+        _send_resend(to, subject, text, html_body)
+    else:
+        _send_smtp(to, subject, text, html_body)
+
+
+def _send_resend(to: str, subject: str, text: str, html_body: str):
+    try:
+        response = requests.post(
+            "https://api.resend.com/emails",
+            headers={"Authorization": f"Bearer {config.RESEND_API_KEY}"},
+            json={
+                "from": f"{APP_NAME} <{config.EMAIL_FROM}>",
+                "to": [to],
+                "subject": subject,
+                "html": html_body,
+                "text": text,
+            },
+            timeout=30,
+        )
+    except requests.RequestException as exc:
+        raise RuntimeError(f"Błąd sieci podczas komunikacji z Resend: {type(exc).__name__}: {exc}") from exc
+    if not response.ok:
+        # Treść błędu mówi, co poprawić (klucz, niezweryfikowana domena, limit wysyłki).
+        raise RuntimeError(f"Resend odrzucił wiadomość (kod {response.status_code}): {response.text[:500]}")
+
+
+def _send_smtp(to: str, subject: str, text: str, html_body: str):
     mail = EmailMessage()
-    mail["From"] = formataddr((APP_NAME, config.EMAIL_NAME))
+    mail["From"] = formataddr((APP_NAME, config.EMAIL_FROM))
     mail["To"] = to
     mail["Subject"] = subject
     mail["Date"] = formatdate(localtime=False)
-    mail["Message-ID"] = make_msgid(domain=config.EMAIL_NAME.rpartition("@")[2] or None)
+    mail["Message-ID"] = make_msgid(domain=config.EMAIL_FROM.rpartition("@")[2] or None)
     # Wersja tekstowa dla klientów bez HTML (i lepsza ocena przez filtry antyspamowe).
     mail.set_content(text)
     mail.add_alternative(html_body, subtype="html")

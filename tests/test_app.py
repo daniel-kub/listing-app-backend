@@ -1,7 +1,9 @@
 """Rzeczy wspólne: dostęp do endpointów, sprzątanie, limiter, maile, start aplikacji."""
 import smtplib
+from types import SimpleNamespace
 
 import pytest
+import requests
 
 import config
 import maintenance
@@ -134,4 +136,38 @@ def test_email_errors_are_wrapped(monkeypatch):
         raise smtplib.SMTPAuthenticationError(535, b"nie")
     monkeypatch.setattr(smtplib, "SMTP_SSL", refuse)
     with pytest.raises(RuntimeError, match="535"):
+        REAL_SEND("a@example.com", "s", "t", "h")
+
+
+def test_email_through_resend(monkeypatch):
+    sent = []
+
+    def post(url, **kwargs):
+        sent.append((url, kwargs))
+        return SimpleNamespace(ok=True)
+
+    monkeypatch.setattr(requests, "post", post)
+    monkeypatch.setattr(mailer, "_send", REAL_SEND)
+    monkeypatch.setattr(config, "RESEND_API_KEY", "re_test")
+    monkeypatch.setattr(config, "EMAIL_FROM", "app@example.com")
+    mailer.register_email("jan@example.com", "012345", 10)
+    [(url, kwargs)] = sent
+    assert url == "https://api.resend.com/emails"
+    assert kwargs["headers"]["Authorization"] == "Bearer re_test"
+    mail = kwargs["json"]
+    assert mail["from"] == f"{mailer.APP_NAME} <app@example.com>" and mail["to"] == ["jan@example.com"]
+    assert "012345" in mail["text"] and "012345" in mail["html"]
+
+
+def test_resend_errors_are_wrapped(monkeypatch):
+    monkeypatch.setattr(config, "RESEND_API_KEY", "re_test")
+    monkeypatch.setattr(requests, "post", lambda *args, **kwargs: SimpleNamespace(
+        ok=False, status_code=403, text="The example.com domain is not verified."))
+    with pytest.raises(RuntimeError, match="403.*not verified"):
+        REAL_SEND("a@example.com", "s", "t", "h")
+
+    def refuse(*args, **kwargs):
+        raise requests.ConnectionError("brak sieci")
+    monkeypatch.setattr(requests, "post", refuse)
+    with pytest.raises(RuntimeError, match="Resend"):
         REAL_SEND("a@example.com", "s", "t", "h")
